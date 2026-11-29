@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from app.schemas import EvidenceUnit, Modality
 from app.reasoning.base import DraftAnswer, DraftClaim, ReasoningProvider
 from app.reasoning import intents as I
-from app.reasoning.text_utils import NUMBER, STOPWORDS, content_terms, has_number, norm_space, matched_share, sentences, stems, term_in, tokens
+from app.reasoning.text_utils import GENERIC_STEMS, NUMBER, STOPWORDS, content_terms, focus_term, has_number, norm_space, matched_share, novel_terms, sentences, stems, term_in, tokens
 
 # Unit types that only describe a whole file; used when nothing finer exists for that document.
 OVERVIEW_TYPES = {"image_full_ocr", "image_visual_description", "video_visual_summary", "audio_full_transcript"}
@@ -107,12 +107,23 @@ def passages(units: Sequence[EvidenceUnit]) -> List[Passage]:
                 whole = lines[0] + (": " + " ".join(lines[1:]) if len(lines) > 1 else "")
                 out.append(Passage(norm_space(whole), [u.evidence_id], u, "frame"))
             continue
-        if "|" in u.text and u.source_type in ("pdf_table", "table", "text_table"):
-            for line in u.text.splitlines():
-                if "|" in line and not re.fullmatch(r"[\s|:-]+", line):
-                    out.append(Passage(norm_space(line), [u.evidence_id], u, "row"))
+        if "|" in u.text and u.source_type in ("pdf_table", "table", "text_table", "image_table"):
+            lines = [l for l in u.text.splitlines() if "|" in l and not re.fullmatch(r"[\s|:-]+", l)]
+            header = " / ".join(c.strip() for c in lines[0].strip().strip("|").split("|")) if lines else ""
+            for line in lines[1:]:          # the header row is context for every row, not an answer
+                out.append(Passage(norm_space(line), [u.evidence_id], u, "row", context=header))
             continue
         text, ctx = u.text, ""
+        if re.match(r"^\s*#{1,6}\s", text):    # markdown: headings become context, never answers
+            for block in re.split(r"(?m)^(?=\s*#{1,6}\s)", text):
+                head, _, body = block.strip().partition("\n")
+                if head.lstrip().startswith("#"):
+                    hctx = head.lstrip("# ").strip()
+                else:
+                    hctx, body = "", block
+                for s_ in sentences(body):
+                    out.append(Passage(norm_space(s_), [u.evidence_id], u, context=hctx))
+            continue
         # PDF blocks start with their section heading ("4. Refresher Training Refresher training is ..."):
         # the heading is matched as context but kept out of the quoted sentence.
         if u.section_path and text.startswith(u.section_path) and len(text) > len(u.section_path) + 20:
@@ -196,11 +207,30 @@ def parse_tables(units: Sequence[EvidenceUnit]) -> List[Table]:
     return out
 
 
+def _row_answers(q: str, p: "Passage") -> bool:
+    """A table row answers only if every asked-for term names its label or one of the table's columns."""
+    if p.kind != "row":
+        return True
+    have = set(stems(p.scored))
+    return _attribute_named(q, content_terms(q), have)
+
+
+def _attribute_named(q: str, ask: List[str], have: set) -> bool:
+    """The attribute asked for ('the hotel LIMIT', 'how many ... are PENDING') must be a column; one other term
+    may be the table's subject ('incidents'), which tables rarely repeat as a column."""
+    if not ask:
+        return True
+    attr = focus_term(q) or ask[-1]
+    if attr in ask and not term_in(attr, have):
+        return False
+    return sum(1 for x in ask if not term_in(x, have)) <= 1
+
+
 def table_lookup(q: str, units: Sequence[EvidenceUnit]) -> Optional[DraftAnswer]:
     """'What is the completion rate of IT?' -> the cell in row 'IT', column 'Rate'. The row label must appear in the
     question (a label that is also a common word, like 'IT', must match its capitalisation) and at least one
     column header must share a key term with the question."""
-    qterms = set(content_terms(q))
+    qterms = content_terms(q)          # ordered: the last term is usually the attribute asked for
     qtoks = set(tokens(q))
     raw = set(re.findall(r"[A-Za-z0-9&.-]+", q))
     best = None
@@ -208,15 +238,20 @@ def table_lookup(q: str, units: Sequence[EvidenceUnit]) -> Optional[DraftAnswer]
         for row in t.rows:
             label = row[0].strip()
             ltoks = tokens(label)
-            if not ltoks or label.lower() in ("total", "(unreadable)") or not set(ltoks) <= qtoks:
+            if not ltoks or label.lower() in ("total", "(unreadable)"):
+                continue
+            # the whole label is in the question, or its first word is a distinctive code ("P2" in "P2 High")
+            first = ltoks[0]
+            if not (set(ltoks) <= qtoks or (first in qtoks and any(ch.isdigit() for ch in first) and len(first) >= 2)):
                 continue
             if any(w in STOPWORDS for w in ltoks) and not set(label.split()) <= raw:
                 continue
             ask = [x for x in qterms if x not in set(stems(label))]
             hdr = {k: set(stems(h)) for k, h in enumerate(t.header[1:], 1) if k < len(row)}
             cols = [k for k, hs in hdr.items() if any(term_in(x, hs) for x in ask)]
-            # every asked-for term must be a column of this table, else the table does not answer the question
-            if not cols or not all(any(term_in(x, hs) for hs in hdr.values()) for x in ask):
+            # every asked-for term must name a column (or the label column), else the table does not answer
+            named = list(hdr.values()) + [set(stems(t.header[0]))]
+            if not cols or not _attribute_named(q, ask, set().union(*named)):
                 continue
             score = len(ltoks) * 2 + len(cols)
             if not best or score > best[0]:
@@ -267,7 +302,11 @@ def superlative(q: str, units: Sequence[EvidenceUnit], direction: str) -> Option
         if w in STOPWORDS:
             break
         phrase.append(stems(w)[0])
-    head = phrase[-1] if phrase else None      # "highest completion RATE": the head noun names the column
+    phrase = [x for x in phrase if x not in GENERIC_STEMS]
+    # "highest completion RATE": the head noun names the column; "most PENDING employees": with a count
+    # quantifier (most, fewest, least) the first word does.
+    count_q = qtok[sup_at] in ("most", "fewest", "least", "more", "fewer") if qtok else False
+    head = (phrase[0] if count_q else phrase[-1]) if phrase else None
     for t in parse_tables(units):
         matches = [(0 if head and head in stems(h) else 1, order.index(next(x for x in stems(h) if x in order)), ci, h)
                    for ci, h in enumerate(t.header[1:], start=1) if set(stems(h)) & set(order)]
@@ -429,10 +468,15 @@ class EvidenceSynthesisProvider(ReasoningProvider):
         if not ranked or ranked[0][1] < need:
             return DraftAnswer("The selected documents do not contain a passage that answers this question.", [], "[abstain]")
         # "step 4", "page 2", "section 3": the numbered item named in the question must appear verbatim.
-        phrases = [f"{a} {b}" for a, b in re.findall(r"\b([a-z]{3,})\s+(\d+[a-z]?)\b", q.lower()) if a not in ("than", "the", "and")]
+        phrases = [f"{a} {b}" for a, b in re.findall(r"\b([a-z]{3,})\s+(\d+[a-z]?)\b", q.lower()) if a not in STOPWORDS and a not in ("than", "the", "and", "within", "over", "under", "least", "most", "every")]
         if phrases:
-            exact = [x for x in ranked if all(ph in x[2].text.lower() for ph in phrases)]
-            ranked = exact or ranked
+            exact = [x for x in ranked if all(ph in x[2].scored.lower() for ph in phrases)]
+            if not exact:   # "tier 4", "day 5": the numbered item the question names is not in the documents
+                return DraftAnswer(f"The selected documents do not mention {' / '.join(phrases)}.", [], "[abstain]")
+            ranked = exact
+        ranked = [x for x in ranked if novel_terms(q, x[2].text) and _row_answers(q, x[2])]
+        if not ranked:
+            return DraftAnswer("The matching passages only repeat the question's words.", [], "[abstain]")
         best_s, best_c, best = ranked[0]
         numeric = bool(NUMERIC_Q.search(q))
         if numeric and not has_number(best.text):

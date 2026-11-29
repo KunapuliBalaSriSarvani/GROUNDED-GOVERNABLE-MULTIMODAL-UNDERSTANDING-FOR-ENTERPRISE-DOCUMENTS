@@ -172,7 +172,7 @@ def vision_hook(doc, units: List[EvidenceUnit]):
     desc = describe_image(str(UPLOADS_DIR / doc.document_id / doc.filename))
     if desc:
         u = EvidenceUnit(document_id=doc.document_id, modality=Modality.IMAGE, source_type=AI_SOURCE,
-                         text=f"[AI-generated description] {desc}", extraction_method="vlm:"
+                         text=f"AI-generated description: {desc}", extraction_method="vlm:"
                          + (os.environ.get("VISION_MODEL") or os.environ.get("LLM_MODEL", "gemini-flash-latest")),
                          extraction_confidence=AI_CAP,
                          warnings=[ProcessingWarning(code="ai_generated", severity="info",

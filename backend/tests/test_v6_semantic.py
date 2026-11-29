@@ -94,7 +94,7 @@ def test_nli_support_is_recorded(pipe):
 
 
 def test_ai_description_never_counts_as_verified(pipe):
-    _doc("u_ai", ["[AI-generated description] Bar chart. Revenue rose from 2.1 to 3.4 crore between Q1 and Q4."],
+    _doc("u_ai", ["AI-generated description: Bar chart. Revenue rose from 2.1 to 3.4 crore between Q1 and Q4."],
          source=semantic.AI_SOURCE, modality=Modality.IMAGE)
     r = pipe.answer(QueryRequest(query="How did revenue change between Q1 and Q4?"), "u_ai")
     assert r.status in (AnswerStatus.ANSWERED_LOW_CONFIDENCE, AnswerStatus.ABSTAINED_LOW_CONFIDENCE,
@@ -110,7 +110,7 @@ def test_vision_hook_marks_evidence(monkeypatch, tmp_path):
     storage.save_document(d)
     units = []
     semantic.vision_hook(d, units)
-    assert units and units[0].source_type == semantic.AI_SOURCE and units[0].text.startswith("[AI-generated")
+    assert units and units[0].source_type == semantic.AI_SOURCE and units[0].text.startswith("AI-generated description:")
     assert units[0].warnings[0].code == "ai_generated"
 
 

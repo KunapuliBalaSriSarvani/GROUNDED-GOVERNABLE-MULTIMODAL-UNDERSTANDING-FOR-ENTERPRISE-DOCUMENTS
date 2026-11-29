@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, List
 
-TOKEN = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?%?")
+TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|[a-z0-9]+(?:\.[0-9]+)?%?")   # "4,500" is one number
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
 
 STOPWORDS = {
@@ -13,7 +13,7 @@ STOPWORDS = {
     "what", "which", "who", "whom", "whose", "when", "where", "why", "how", "many", "much", "me", "my", "we", "our",
     "you", "your", "i", "he", "she", "they", "them", "their", "his", "her", "any", "all", "some", "each", "per",
     "into", "than", "then", "so", "if", "not", "no", "yes", "also", "only", "just", "please", "kindly", "s",
-    "often", "long", "far", "soon", "ever", "exactly", "actually",
+    "often", "long", "far", "soon", "ever", "exactly", "actually", "after", "during", "done", "doing",
 }
 
 # Words that name the document or the act of asking rather than the information wanted.
@@ -36,7 +36,7 @@ NUMBER_WORDS = {
 
 
 def tokens(text: str) -> List[str]:
-    return TOKEN.findall(text.lower())
+    return [t.replace(",", "") if t[0].isdigit() else t for t in TOKEN.findall(text.lower())]
 
 
 def stem(w: str) -> str:
@@ -55,6 +55,8 @@ def stem(w: str) -> str:
         w = w[:-3]
     elif len(w) > 4 and w.endswith("ed"):
         w = w[:-2]
+    if len(w) > 4 and w[-1] == w[-2] and w[-1] in "bdgmnprt":
+        w = w[:-1]                      # submitted -> submitt -> submit, planned -> plann -> plan
     if len(w) > 3 and w.endswith("e"):
         w = w[:-1]
     elif len(w) > 4 and w.endswith("y"):
@@ -70,7 +72,7 @@ def content_terms(text: str) -> List[str]:
     """Stemmed terms that carry the information need (no stopwords, no generic words)."""
     out = []
     for w in tokens(text):
-        if w in STOPWORDS or w in GENERIC:
+        if w in STOPWORDS or w in GENERIC or stem(w) in GENERIC_STEMS:
             continue
         s = stem(w)
         if s not in out:
@@ -220,3 +222,14 @@ def matched_share(terms: List[str], text_stems: List[str], weights: dict | None 
             used.add(sorted(free)[0])
             got += w[t]
     return got / sum(w.values())
+
+
+GENERIC_STEMS = {stem(w) for w in GENERIC}
+
+
+def novel_terms(question: str, text: str) -> set:
+    """Content of the text that the question did not already contain. An answer that only repeats the question's
+    words (a heading, a column title, a label without its value) tells the reader nothing."""
+    q = set(stems(question))
+    q |= {e for t in list(q) for e in EQUIV.get(t, ())}
+    return {t for t in stems(text) if t not in q and t not in STOPWORDS and t not in GENERIC_STEMS and len(t) > 1}

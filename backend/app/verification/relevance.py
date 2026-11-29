@@ -5,7 +5,7 @@ the claim or its quote (directly or as a listed business synonym, see text_utils
 """
 from __future__ import annotations
 from app.reasoning.extractive import NUMERIC_Q
-from app.reasoning.text_utils import content_terms, focus_term, has_number, matched_share, stems, term_in
+from app.reasoning.text_utils import content_terms, focus_term, has_number, matched_share, novel_terms, stems, term_in
 
 RELEVANCE_MIN = 0.5
 
@@ -14,6 +14,8 @@ def relevance(question: str, claim_text: str) -> float:
     terms = content_terms(question)
     if not terms:
         return 1.0
+    if not novel_terms(question, claim_text):
+        return 0.0          # repeats the question (a heading or a label without its value): not an answer
     focus = focus_term(question)
     if focus and not term_in(focus, set(stems(claim_text))):
         return 0.0          # "the PRICE of the course": a passage about the course without a price does not answer
@@ -42,8 +44,8 @@ def out_of_scope(question: str, vocabulary: set) -> bool:
     if not terms:
         return False
     missing = [t for t in terms if not term_in(t, vocabulary)]
-    if any(t[0].isdigit() for t in missing):
-        return True
+    if any(any(ch.isdigit() for ch in t) for t in missing):
+        return True         # a number or code in the question ("tier 4", "P4", "2035") that no document contains
     focus = focus_term(question)
     if focus and not term_in(focus, vocabulary):
         return True

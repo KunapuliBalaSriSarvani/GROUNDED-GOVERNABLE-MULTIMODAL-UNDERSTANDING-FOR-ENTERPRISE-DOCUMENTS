@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from app.schemas import EvidenceUnit, Modality
 from app.reasoning.base import DraftAnswer, DraftClaim, ReasoningProvider
 from app.reasoning import intents as I
-from app.reasoning.text_utils import NUMBER, content_terms, has_number, norm_space, sentences, stems, tokens
+from app.reasoning.text_utils import NUMBER, STOPWORDS, content_terms, has_number, norm_space, matched_share, sentences, stems, term_in, tokens
 
 # Unit types that only describe a whole file; used when nothing finer exists for that document.
 OVERVIEW_TYPES = {"image_full_ocr", "image_visual_description", "video_visual_summary", "audio_full_transcript"}
@@ -142,9 +142,7 @@ def _idf(ps: Sequence[Passage]) -> Dict[str, float]:
 def coverage(terms: Sequence[str], text: str, idf: Dict[str, float]) -> float:
     if not terms:
         return 0.0
-    have = set(stems(text))
-    w = {t: idf.get(t, math.log(2 + 1)) for t in terms}
-    return sum(w[t] for t in terms if t in have) / sum(w.values())
+    return matched_share(list(terms), stems(text), {t: idf.get(t, math.log(2 + 1)) for t in terms})
 
 
 def _score(q: str, terms: Sequence[str], p: Passage, idf: Dict[str, float]) -> float:
@@ -198,6 +196,40 @@ def parse_tables(units: Sequence[EvidenceUnit]) -> List[Table]:
     return out
 
 
+def table_lookup(q: str, units: Sequence[EvidenceUnit]) -> Optional[DraftAnswer]:
+    """'What is the completion rate of IT?' -> the cell in row 'IT', column 'Rate'. The row label must appear in the
+    question (a label that is also a common word, like 'IT', must match its capitalisation) and at least one
+    column header must share a key term with the question."""
+    qterms = set(content_terms(q))
+    qtoks = set(tokens(q))
+    raw = set(re.findall(r"[A-Za-z0-9&.-]+", q))
+    best = None
+    for t in parse_tables(units):
+        for row in t.rows:
+            label = row[0].strip()
+            ltoks = tokens(label)
+            if not ltoks or label.lower() in ("total", "(unreadable)") or not set(ltoks) <= qtoks:
+                continue
+            if any(w in STOPWORDS for w in ltoks) and not set(label.split()) <= raw:
+                continue
+            ask = [x for x in qterms if x not in set(stems(label))]
+            hdr = {k: set(stems(h)) for k, h in enumerate(t.header[1:], 1) if k < len(row)}
+            cols = [k for k, hs in hdr.items() if any(term_in(x, hs) for x in ask)]
+            # every asked-for term must be a column of this table, else the table does not answer the question
+            if not cols or not all(any(term_in(x, hs) for hs in hdr.values()) for x in ask):
+                continue
+            score = len(ltoks) * 2 + len(cols)
+            if not best or score > best[0]:
+                best = (score, t, row, cols)
+    if not best:
+        return None
+    _, t, row, cols = best
+    cells = "; ".join(f"{t.header[k]} = {row[k]}" for k in cols)
+    quote = " | ".join(row)
+    text = f"{row[0]}: {cells} (table row: {quote})."
+    return DraftAnswer(text, [DraftClaim(text, [t.unit.evidence_id], "table", quote=quote)], "[table]")
+
+
 def _num(s: str) -> Optional[float]:
     m = NUMBER.search(s)
     if not m:
@@ -230,10 +262,16 @@ def superlative(q: str, units: Sequence[EvidenceUnit], direction: str) -> Option
     qtok = tokens(q)
     sup_at = next((i for i, w in enumerate(qtok) if w in SUPERLATIVE_WORDS), 0)
     order = [stems(w)[0] for w in qtok[sup_at + 1:] if stems(w)] + [stems(w)[0] for w in qtok[:sup_at] if stems(w)]
+    phrase = []
+    for w in qtok[sup_at + 1:]:
+        if w in STOPWORDS:
+            break
+        phrase.append(stems(w)[0])
+    head = phrase[-1] if phrase else None      # "highest completion RATE": the head noun names the column
     for t in parse_tables(units):
-        matches = [(order.index(next(x for x in stems(h) if x in order)), ci, h)
+        matches = [(0 if head and head in stems(h) else 1, order.index(next(x for x in stems(h) if x in order)), ci, h)
                    for ci, h in enumerate(t.header[1:], start=1) if set(stems(h)) & set(order)]
-        for _, ci, h in sorted(matches):
+        for _, _, ci, h in sorted(matches):
             rows = [r for r in t.rows if r[0].strip().lower() not in ("total", "overall", "sum", "grand total")]
             vals = [(v, r) for r in rows if (v := _num(r[ci])) is not None]
             if len(vals) < 2:
@@ -378,6 +416,10 @@ class EvidenceSynthesisProvider(ReasoningProvider):
             if got:
                 return got
             return DraftAnswer("No text was found in that part of the selected images.", [], "[abstain]")
+        if intent.kind == I.QA:
+            got = table_lookup(query, evidence)
+            if got:
+                return got
         return self._sentences(query, evidence, page_mode=intent.kind == I.PAGE_LOCATION)
 
     def _sentences(self, q: str, evidence: Sequence[EvidenceUnit], page_mode: bool = False) -> DraftAnswer:

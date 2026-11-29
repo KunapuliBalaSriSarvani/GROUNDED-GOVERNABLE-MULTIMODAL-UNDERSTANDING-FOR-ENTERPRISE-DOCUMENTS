@@ -1,0 +1,204 @@
+[
+ {
+  "id": "H1",
+  "kind": "ans",
+  "q": "How far in advance must equipment be booked?",
+  "status": "answered",
+  "confidence": 0.7531,
+  "answer": "Equipment must be booked through the lab portal at least 48 hours in advance.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.77,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 201,
+  "answer_len": 77
+ },
+ {
+  "id": "H2",
+  "kind": "ans",
+  "q": "What is the maximum length of a single booking?",
+  "status": "answered",
+  "confidence": 0.7511,
+  "answer": "A single booking may not exceed 6 hours.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.62,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 201,
+  "answer_len": 40
+ },
+ {
+  "id": "H3",
+  "kind": "ans",
+  "q": "How many active bookings can a user hold?",
+  "status": "answered",
+  "confidence": 0.6947,
+  "answer": "Each user may hold a maximum of 3 active bookings at any time.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.8,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 201,
+  "answer_len": 62
+ },
+ {
+  "id": "H4",
+  "kind": "ans",
+  "q": "Who delivers the Spectrometer Safety Induction?",
+  "status": "answered",
+  "confidence": 0.7208,
+  "answer": "New users must complete the Spectrometer Safety Induction before their first booking. The induction lasts 90 minutes and is delivered by the Lab Safety Officer.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 6.95,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 176,
+  "answer_len": 160
+ },
+ {
+  "id": "H5",
+  "kind": "ans",
+  "q": "How long does the induction last?",
+  "status": "answered",
+  "confidence": 0.85,
+  "answer": "The induction lasts 90 minutes and is delivered by the Lab Safety Officer.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.14,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 176,
+  "answer_len": 74
+ },
+ {
+  "id": "H6",
+  "kind": "ans",
+  "q": "When is a cancellation recorded as a no-show?",
+  "status": "answered",
+  "confidence": 0.5651,
+  "answer": "Bookings cancelled less than 12 hours before the start time are recorded as no-shows.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.46,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 176,
+  "answer_len": 85
+ },
+ {
+  "id": "H7",
+  "kind": "ans",
+  "q": "What happens after 3 no-shows in one semester?",
+  "status": "answered",
+  "confidence": 0.7104,
+  "answer": "Users with 3 no-shows in one semester lose booking rights for 30 days.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.69,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 176,
+  "answer_len": 70
+ },
+ {
+  "id": "H8",
+  "kind": "ans",
+  "q": "Within how many hours must equipment faults be reported?",
+  "status": "answered",
+  "confidence": 0.85,
+  "answer": "Equipment faults must be reported to the Facilities Desk within 2 hours of discovery.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.37,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 164,
+  "answer_len": 85
+ },
+ {
+  "id": "H9",
+  "kind": "ans",
+  "q": "How much are external users charged per hour?",
+  "status": "answered",
+  "confidence": 0.85,
+  "answer": "External users are charged 1,500 rupees per hour of instrument time.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.87,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 111,
+  "answer_len": 68
+ },
+ {
+  "id": "H10",
+  "kind": "ans",
+  "q": "Which building does the policy apply to?",
+  "status": "answered",
+  "confidence": 0.85,
+  "answer": "This policy applies to all staff and students who book shared laboratory equipment in Building C.",
+  "citations": [
+   "Northfield Research Labs - Equipment Booking Policy"
+  ],
+  "latency_ms": 5.46,
+  "correct": true,
+  "b0_correct": true,
+  "b0_len": 109,
+  "answer_len": 97
+ },
+ {
+  "id": "HN1",
+  "kind": "neg",
+  "q": "What is the lab director's phone number?",
+  "status": "abstained_no_evidence",
+  "confidence": 0.0,
+  "answer": "Insufficient evidence: the selected documents do not mention director, phone.",
+  "citations": [],
+  "latency_ms": 0.55,
+  "correct": true,
+  "b0_correct": false,
+  "b0_len": 176,
+  "answer_len": 77
+ },
+ {
+  "id": "HN2",
+  "kind": "neg",
+  "q": "How many microscopes does the lab own?",
+  "status": "abstained_no_evidence",
+  "confidence": 0.0,
+  "answer": "Insufficient evidence: the selected documents do not mention microscopes, own.",
+  "citations": [],
+  "latency_ms": 0.55,
+  "correct": true,
+  "b0_correct": false,
+  "b0_len": 176,
+  "answer_len": 78
+ },
+ {
+  "id": "HN3",
+  "kind": "neg",
+  "q": "What is the parking fee for visitors?",
+  "status": "abstained_no_evidence",
+  "confidence": 0.0,
+  "answer": "Insufficient evidence: the selected documents do not mention parking, visitors.",
+  "citations": [],
+  "latency_ms": 0.59,
+  "correct": true,
+  "b0_correct": false,
+  "b0_len": 176,
+  "answer_len": 79
+ }
+]

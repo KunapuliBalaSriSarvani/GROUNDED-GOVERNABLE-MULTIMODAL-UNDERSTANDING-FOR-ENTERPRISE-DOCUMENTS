@@ -37,11 +37,19 @@ class QueryPipeline:
         result = AnswerResult(query=req.query, status=AnswerStatus.ABSTAINED_NO_EVIDENCE, answer_text="",
                               provider_used=self.provider.name, intent=intent.kind)
 
+        if req.document_ids:
+            candidates = [storage.get_document(did) for did in req.document_ids]
+        elif req.workspace_id:
+            candidates = storage.workspace_documents(req.workspace_id)
+        else:
+            candidates = storage.list_documents(user_id)
         docs = {}
-        for did in (req.document_ids or [d.document_id for d in storage.list_documents(user_id)]):
-            d = storage.get_document(did)
-            if d and d.user_id == user_id and d.status == "ready":
-                docs[did] = d
+        for d in candidates:
+            # Access is re-checked per document: a document id from another workspace is silently dropped.
+            if d and d.status == "ready" and storage.can_read(user_id, d) and \
+                    (not req.workspace_id or d.workspace_id == req.workspace_id):
+                docs[d.document_id] = d
+        result.workspace_id = req.workspace_id
         result.scoped_document_ids = list(docs)
         if not docs:
             result.answer_text = "No documents available in selected search scope. Please upload or select ready documents."
@@ -212,7 +220,9 @@ class QueryPipeline:
                 result.citations.append(Citation(
                     evidence_id=eid, document_id=eu.document_id, filename=d.filename if d else "Document",
                     location=eu.location_str(), quoted_text=eu.text[:400], entailment_score=v.entailment_score,
-                    modality=eu.modality.value))
+                    modality=eu.modality.value, page_number=eu.page_number,
+                    timestamp_start_ms=eu.timestamp_start_ms, timestamp_end_ms=eu.timestamp_end_ms,
+                    source_type=eu.source_type))
 
         if result.status in (AnswerStatus.ANSWERED, AnswerStatus.ANSWERED_LOW_CONFIDENCE):
             result.answer_text = "\n\n".join(answer_parts)
@@ -231,7 +241,7 @@ class QueryPipeline:
                 "claims": [v.model_dump() for v in r.claim_verdicts],
                 "citations": [c.model_dump() for c in r.citations],
                 "notes": notes or [],
-            })
+            }, r.workspace_id)
             names = {did: (d.filename if (d := storage.get_document(did)) else "Document") for did in r.scoped_document_ids}
             storage.save_query_history(uid, r.query_id, r.query, r.status.value, r.overall_confidence, r.answer_text,
                                        extra={"scoped_document_ids": r.scoped_document_ids,

@@ -52,6 +52,12 @@ class ScopedRetriever:
             return []
 
         q_stemmed = [_stem(w) for w in q_content_tokens]
+        # business synonyms (text_utils.CONCEPT_GROUPS) widen recall; verification still checks every claim
+        from app.reasoning.text_utils import CONCEPT_GROUPS, stem as _s2
+        for g in CONCEPT_GROUPS:
+            words = g.split()
+            if any(_s2(w) in {_s2(t) for t in q_content_tokens} for w in words):
+                q_stemmed += [_stem(w) for w in words if _stem(w) not in q_stemmed]
 
         # Corpus with stemmed tokens to handle plural/singular mismatch (e.g. contact vs contacts)
         corpus = [[_stem(w) for w in _tok(u.text)] for u in units]

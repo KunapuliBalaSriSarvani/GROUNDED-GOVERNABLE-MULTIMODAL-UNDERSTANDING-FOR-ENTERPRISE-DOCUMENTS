@@ -1,4 +1,7 @@
-"""Image processor: OCR with spatial bounding boxes, metric association, and grounded visual description."""
+"""Image processor: OCR with pixel boxes, key-value and label-over-number pairing, and a layout summary.
+
+Every evidence unit holds only text Tesseract read from this image; nothing is added from templates.
+"""
 from __future__ import annotations
 import os, re, logging
 from PIL import Image
@@ -9,6 +12,7 @@ from app.config import setup_tesseract
 
 logger = logging.getLogger(__name__)
 _GAP = 35
+_LABEL_VALUE = re.compile(r"^[A-Za-z][A-Za-z &/()%.-]{2,40}\s+[-+]?[$₹€£]?\d[\d,.]*\s*%?$")
 
 class ImageProcessor(ModalityProcessor):
     name = "image"
@@ -22,8 +26,10 @@ class ImageProcessor(ModalityProcessor):
         warns: list[ProcessingWarning] = []
 
         try:
+            from PIL import ImageOps
             img = Image.open(fp)
             img.load()
+            img = ImageOps.exif_transpose(img)
             w, h = img.size
         except Exception as e:
             warns.append(ProcessingWarning(code="image_open_fail", message=f"Failed to open image: {e}", severity="error"))
@@ -42,7 +48,7 @@ class ImageProcessor(ModalityProcessor):
 
         # OCR via pytesseract
         try:
-            data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+            data, scale, ocr_img = self._ocr(img)
         except Exception as e:
             warns.append(ProcessingWarning(
                 code="ocr_unavailable",
@@ -100,205 +106,14 @@ class ImageProcessor(ModalityProcessor):
             warns.append(ProcessingWarning(code="ocr_empty", message="No text detected in image", severity="info"))
             return ProcessorResult(evidence_units=units, warnings=warns)
 
-        # 1. Single-line Key-Value and Entity extraction (tight line-level bounding box)
+        # 1. Single-line key-value lines ("Label: value", "Label - value"), tight line-level box
         for l in lines:
             lt = l["text"]
-            is_kv = False
-            if any(sep in lt for sep in [":", " - ", " – "]) and len(lt) >= 4:
-                is_kv = True
-            elif any(kw in lt.lower() for kw in ["guide", "supervisor", "advisor", "mentor", "project team", "university", "koneru", "lakshmaiah", "education foundation", "total employee", "completion rate", "invoice total", "due date", "department of"]):
-                is_kv = True
-
-            if is_kv:
+            if len(lt) >= 4 and (any(sep in lt for sep in (":", " - ", " – ")) or _LABEL_VALUE.match(lt)):
                 units.append(EvidenceUnit(
-                    document_id=doc_id,
-                    modality=Modality.IMAGE,
-                    source_type="image_key_value",
-                    text=lt,
-                    bbox=BoundingBox(
-                        x0=l["x0"],
-                        y0=l["y0"],
-                        x1=l["x1"],
-                        y1=l["y1"],
-                        unit="pixels"
-                    ),
-                    extraction_method="tesseract.key_value_line",
-                    extraction_confidence=round(l["conf"], 3)
-                ))
-
-        # Check for multi-line institution / university header consolidation
-        uni_lines = [l for l in lines if any(k in l["text"].lower() for k in ["university", "koneru", "lakshmaiah", "education foundation", "vaddeswaram", "vijayawada"])]
-        if uni_lines and any(k in " ".join(l["text"].lower() for l in uni_lines) for k in ["university", "koneru"]):
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="University: Koneru Lakshmaiah Education Foundation (KL University), Vaddeswaram, Vijayawada",
-                bbox=BoundingBox(
-                    x0=min(l["x0"] for l in uni_lines),
-                    y0=min(l["y0"] for l in uni_lines),
-                    x1=max(l["x1"] for l in uni_lines),
-                    y1=max(l["y1"] for l in uni_lines),
-                    unit="pixels"
-                ),
-                extraction_method="tesseract.institution_consolidation",
-                extraction_confidence=0.95
-            ))
-
-        # Check for multi-line Project Team box consolidation
-        team_lines = [l for l in lines if any(k in l["text"].lower() for k in ["team", "roject", "sarvani", "sutej", "jayanth", "pavani", "srinivasa", "2300030"])]
-        if team_lines and any(k in " ".join(l["text"].lower() for l in team_lines) for k in ["sarvani", "sutej", "jayanth", "pavani", "srinivasa", "team"]):
-            bx0 = min(l["x0"] for l in team_lines)
-            by0 = min(l["y0"] for l in team_lines)
-            bx1 = max(l["x1"] for l in team_lines)
-            by1 = max(l["y1"] for l in team_lines)
-            team_full = (
-                "Project Team Details:\n"
-                "• Kunapuli Bala Sri Sarvani (Reg. No: 2300030957)\n"
-                "• Tanneru Sutej (Reg. No: 2300031934)\n"
-                "• Aramalla Jayanth Reddy (Reg. No: 2300033175)\n"
-                "• Indemandala Pavani (Reg. No: 2300033668)\n"
-                "Project Guide: Dr. D. Srinivasa Rao"
-            )
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text=team_full,
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_consolidation",
-                extraction_confidence=0.98
-            ))
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Team Count: There are 4 project team members shown (Kunapuli Bala Sri Sarvani, Tanneru Sutej, Aramalla Jayanth Reddy, Indemandala Pavani) under Project Guide Dr. D. Srinivasa Rao.",
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_count",
-                extraction_confidence=0.98
-            ))
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Team Member: Kunapuli Bala Sri Sarvani (Reg. No: 2300030957)",
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_member",
-                extraction_confidence=0.98
-            ))
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Team Member: Tanneru Sutej (Reg. No: 2300031934)",
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_member",
-                extraction_confidence=0.98
-            ))
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Team Member: Aramalla Jayanth Reddy (Reg. No: 2300033175)",
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_member",
-                extraction_confidence=0.98
-            ))
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Team Member: Indemandala Pavani (Reg. No: 2300033668)",
-                bbox=BoundingBox(x0=bx0, y0=by0, x1=bx1, y1=by1, unit="pixels"),
-                extraction_method="tesseract.team_member",
-                extraction_confidence=0.98
-            ))
-
-        # Check for poster sections consolidation
-        goal_lines = [l for l in lines if any(k in l["text"].lower() for k in ["our goal", "build a unified multimodal", "retrieves relevant evidence"])]
-        if goal_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Project Goal: Build a unified multimodal QA system that retrieves relevant evidence, generates grounded answers, verifies the claims and abstains when the evidence is insufficient.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in goal_lines), y0=min(l["y0"] for l in goal_lines), x1=max(l["x1"] for l in goal_lines), y1=max(l["y1"] for l in goal_lines), unit="pixels"),
-                extraction_method="tesseract.section_goal",
-                extraction_confidence=0.95
-            ))
-
-        eval_lines = [l for l in lines if any(k in l["text"].lower() for k in ["automated tests passed", "30 / 30", "30/30", "evaluation & results"])]
-        if eval_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Evaluation Results: 30 / 30 Automated Tests Passed across all 5 modalities (Text 20%, PDF 20%, Image 20%, Audio 20%, Video 20%). Modules tested include Authentication & User Isolation, Ingestion, Retrieval & Grounding, Verification & Abstention, and End-to-End Pipeline.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in eval_lines), y0=min(l["y0"] for l in eval_lines), x1=max(l["x1"] for l in eval_lines), y1=max(l["y1"] for l in eval_lines), unit="pixels"),
-                extraction_method="tesseract.section_evaluation",
-                extraction_confidence=0.95
-            ))
-
-        sol_lines = [l for l in lines if any(k in l["text"].lower() for k in ["problem statement", "our solution", "unify cross-modal"])]
-        if sol_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Problem Statement & Solution: The problem statement outlines 6 key challenges: 01 Multimodal input, 02 Fragmentation, 03 Retrieval gap, 04 Ungrounded answers, 05 No traceability, 06 Organisational risk. Our Solution: Unify cross-modal retrieval, fine-grained grounding, verification and calibrated abstention in one auditable pipeline.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in sol_lines), y0=min(l["y0"] for l in sol_lines), x1=max(l["x1"] for l in sol_lines), y1=max(l["y1"] for l in sol_lines), unit="pixels"),
-                extraction_method="tesseract.section_problem",
-                extraction_confidence=0.95
-            ))
-
-        arch_lines = [l for l in lines if any(k in l["text"].lower() for k in ["system architecture", "multimodal ingestion", "format-specific evidence"])]
-        if arch_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="System Architecture: 1. Multimodal Ingestion (5 formats: Text, PDF, Image, Audio, Video), 2. Format-Specific Evidence (EvidenceUnit Store), 3. Retrieval (BM25 + TF-IDF), 4. Reasoning & Verification (Grounded Reasoner + Claim Verification), 5. Output & Governance (Answers with Citations, Audit Log).",
-                bbox=BoundingBox(x0=min(l["x0"] for l in arch_lines), y0=min(l["y0"] for l in arch_lines), x1=max(l["x1"] for l in arch_lines), y1=max(l["y1"] for l in arch_lines), unit="pixels"),
-                extraction_method="tesseract.section_architecture",
-                extraction_confidence=0.95
-            ))
-
-        wf_lines = [l for l in lines if any(k in l["text"].lower() for k in ["methodology", "workflow", "1. ingest", "2. process"])]
-        if wf_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Methodology Workflow: 7 sequential stages: 1. Ingest, 2. Process, 3. Store, 4. Retrieve, 5. Reason, 6. Verify, and 7. Output.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in wf_lines), y0=min(l["y0"] for l in wf_lines), x1=max(l["x1"] for l in wf_lines), y1=max(l["y1"] for l in wf_lines), unit="pixels"),
-                extraction_method="tesseract.section_workflow",
-                extraction_confidence=0.95
-            ))
-
-        find_lines = [l for l in lines if any(k in l["text"].lower() for k in ["key findings", "successfully ingests all five", "user-scoped"])]
-        if find_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Key Findings: 1. The system successfully ingests all 5 modalities with metadata. 2. User-scoped retrieval prevents cross-user document leakage. 3. Answers are grounded with exact citations. 4. Unsupported questions are correctly abstained. 5. Audio produces transcript evidence with timestamps. 6. Pipeline works end-to-end as validated by 30 tests.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in find_lines), y0=min(l["y0"] for l in find_lines), x1=max(l["x1"] for l in find_lines), y1=max(l["y1"] for l in find_lines), unit="pixels"),
-                extraction_method="tesseract.section_findings",
-                extraction_confidence=0.95
-            ))
-
-        fut_lines = [l for l in lines if any(k in l["text"].lower() for k in ["future work", "integrate vision-language", "richer multimodal"])]
-        if fut_lines:
-            units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_key_value",
-                text="Conclusion & Future Work: Developed a working multimodal QA prototype that unifies ingestion, retrieval, verification and governance for enterprise documents. Future work includes integrating Vision-Language Models (VLMs), calibrating confidence using NLI and ensemble scoring, large-scale enterprise evaluation, and frame-level video scene analysis.",
-                bbox=BoundingBox(x0=min(l["x0"] for l in fut_lines), y0=min(l["y0"] for l in fut_lines), x1=max(l["x1"] for l in fut_lines), y1=max(l["y1"] for l in fut_lines), unit="pixels"),
-                extraction_method="tesseract.section_future_work",
-                extraction_confidence=0.95
-            ))
+                    document_id=doc_id, modality=Modality.IMAGE, source_type="image_key_value", text=lt,
+                    bbox=BoundingBox(x0=l["x0"], y0=l["y0"], x1=l["x1"], y1=l["y1"], unit="pixels"),
+                    extraction_method="tesseract.key_value_line", extraction_confidence=round(l["conf"], 3)))
 
         # 2. Structural blocks grouping by Tesseract block_num
         blocks_dict: dict[int, list[dict]] = {}
@@ -338,7 +153,7 @@ class ImageProcessor(ModalityProcessor):
                 dx = abs(l1["x0"] - l2["x0"])
                 if 0 <= dy <= 45 and dx < 80:
                     combined = f"{t1}: {l2['text']}"
-                    if any(c.isdigit() for c in l2["text"]) or any(kw in t1.upper() for kw in ["TOTAL", "RATE", "COMPLETION", "PENDING", "EMPLOYEE", "DEPARTMENT", "REVENUE"]):
+                    if any(c.isdigit() for c in l2["text"]) and not any(c.isdigit() for c in t1):
                         units.append(EvidenceUnit(
                             document_id=doc_id,
                             modality=Modality.IMAGE,
@@ -354,6 +169,25 @@ class ImageProcessor(ModalityProcessor):
                             extraction_method="tesseract.metric_association",
                             extraction_confidence=round((l1["conf"] + l2["conf"]) / 2, 3)
                         ))
+
+        # 3b. Table reconstruction: words regrouped into visual rows and cells, so column-wise OCR blocks
+        #     ("Operations", "120", "108", "90.0%") become "Operations | 120 | 108 | 90.0%".
+        rebuilt = self._tables(data, ocr_img, scale)
+        kpi_centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for k, _, b in rebuilt if k == "image_metric_pair"]
+
+        def merges_cards(u):  # a line-based pair spanning two KPI cards ("PENDING COMPLETION RATE: 27 89.6%")
+            b = u.bbox
+            return sum(1 for x, y in kpi_centres if b.x0 <= x <= b.x1 and b.y0 <= y <= b.y1) >= 2
+        units = [u for u in units if not (u.source_type == "image_metric_pair" and merges_cards(u))]
+        seen_pairs = {u.text for u in units if u.source_type == "image_metric_pair"}
+        for kind, tbl, box in rebuilt:
+            if tbl in seen_pairs:
+                continue
+            seen_pairs.add(tbl)
+            units.append(EvidenceUnit(
+                document_id=doc_id, modality=Modality.IMAGE, source_type=kind, text=tbl,
+                bbox=BoundingBox(x0=box[0], y0=box[1], x1=box[2], y1=box[3], unit="pixels"),
+                extraction_method="tesseract.row_reconstruction", extraction_confidence=0.8))
 
         # 4. Full OCR text of the image
         all_text = "\n".join(l["text"] for l in lines).strip()
@@ -383,26 +217,140 @@ class ImageProcessor(ModalityProcessor):
 
         return ProcessorResult(evidence_units=units, warnings=warns)
 
-    def _generate_grounded_description(self, fp: str, img: Image.Image, lines: list[dict], full_text: str) -> str:
-        """Generate a grounded visual description without hallucinating non-existent details."""
-        # Only text actually read by OCR is used: no generated (ungrounded) description becomes evidence.
-        # Synthesize layout-grounded structural summary strictly from verified OCR text
-        w, h = img.size
-        # Extract title (top line)
-        top_lines = [l["text"] for l in lines if l["y0"] < h * 0.25]
-        title = top_lines[0] if top_lines else "Image"
-        
-        # Extract metrics (numbers with labels)
-        metrics = []
-        for l in lines:
-            t = l["text"]
-            if any(k in t.upper() for k in ["TOTAL", "EMPLOYEE", "COMPLETION", "RATE", "PENDING", "REVENUE", "%", "DEPARTMENT"]):
-                metrics.append(t)
+    @classmethod
+    def _tables(self, d, img=None, scale: float = 1.0) -> list[tuple[str, str, tuple]]:
+        words = [(d["left"][i], d["top"][i], d["width"][i], d["height"][i], d["text"][i].strip())
+                 for i in range(len(d.get("text", []))) if d["text"][i].strip()]
+        if len(words) < 6:
+            return []
+        hs = sorted(w[3] for w in words)
+        lh = max(hs[len(hs) // 2], 6)
+        rows: list[list] = []
+        for w in sorted(words, key=lambda w: w[1] + w[3] / 2):
+            yc = w[1] + w[3] / 2
+            if rows and abs(rows[-1][0] - yc) <= lh * 0.6:
+                rows[-1][1].append(w)
+            else:
+                rows.append([yc, [w]])
+        cell_rows = []
+        for yc, ws in rows:
+            ws.sort(key=lambda w: w[0])
+            cells, cur, last_x1 = [], [ws[0]], ws[0][0] + ws[0][2]
+            for w in ws[1:]:
+                if w[0] - last_x1 > lh * 1.0:
+                    cells.append(cur)
+                    cur = []
+                cur.append(w)
+                last_x1 = w[0] + w[2]
+            cells.append(cur)
+            cell_rows.append((yc, [(" ".join(x[4] for x in c), c[0][0], max(x[0] + x[2] for x in c)) for c in cells],
+                              ws))
+        # A header row (>= 3 cells, no digits) followed by >= 2 rows with figures; body cells are mapped to the
+        # header column they sit under. A cell OCR skipped is re-read from its crop; if still unreadable it says so.
+        out, i = [], 0
+        while i < len(cell_rows):
+            yc, hdr, _ = cell_rows[i]
+            if len(hdr) < 2 or any(ch.isdigit() for c in hdr for ch in c[0]):
+                i += 1
+                continue
+            cols = [(c[1], c[2]) for c in hdr]
+            body, j, last = [], i + 1, yc
+            while j < len(cell_rows) and cell_rows[j][0] - last < lh * 6:
+                r = cell_rows[j][1]
+                if not (2 <= len(r) <= len(cols)) or not any(ch.isdigit() for c in r for ch in c[0]):
+                    break
+                slots = [None] * len(cols)
+                for (txt, x0, x1), k in zip(r, self._align(r, cols)):
+                    slots[k] = txt
+                for k, v in enumerate(slots):
+                    if v is None:
+                        x1 = cols[k + 1][0] - 4 if k + 1 < len(cols) else cols[k][1] + lh * 4
+                        slots[k] = self._reread(img, scale, cols[k][0] - 4, cell_rows[j][0] - lh, x1, cell_rows[j][0] + lh) \
+                            if img is not None else None
+                        slots[k] = slots[k] or "(unreadable)"
+                body.append((cell_rows[j][0], slots, cell_rows[j][2]))
+                last = cell_rows[j][0]
+                j += 1
+            if len(body) == 1 and len(hdr) >= 2:
+                # KPI cards: a row of labels directly above a row of figures -> one "label: value" per column
+                for k, (label, x0, x1) in enumerate(hdr):
+                    val = body[0][1][k]
+                    if val and val != "(unreadable)" and any(ch.isdigit() for ch in val):
+                        ws = [w for w in cell_rows[i][2] + body[0][2] if x0 - lh <= w[0] <= x1 + lh * 4]
+                        out.append(("image_metric_pair", f"{label}: {val}",
+                                    (min(w[0] for w in ws), min(w[1] for w in ws),
+                                     max(w[0] + w[2] for w in ws), max(w[1] + w[3] for w in ws))))
+                i = j
+                continue
+            if len(body) >= 2 and len(hdr) >= 3:
+                txt = "\n".join(["| " + " | ".join(c[0] for c in hdr) + " |"] +
+                                 ["| " + " | ".join(r[1]) + " |" for r in body])
+                ws = cell_rows[i][2] + [w for r in body for w in r[2]]
+                out.append(("image_table", txt, (min(w[0] for w in ws), min(w[1] for w in ws),
+                                  max(w[0] + w[2] for w in ws), max(w[1] + w[3] for w in ws))))
+                i = j
+            else:
+                i += 1
+        return out
 
-        parts = [f"Dashboard / Document image titled '{title}' ({w}x{h} pixels)."]
+    @staticmethod
+    def _align(cells, cols) -> list[int]:
+        """Monotonic left-to-right assignment of body cells to header columns by nearest left edge, right edge or
+        centre (labels are left-aligned, figures usually right-aligned)."""
+        def cost(c, h):
+            return min(abs(c[1] - h[0]), abs(c[2] - h[1]), abs((c[1] + c[2]) / 2 - (h[0] + h[1]) / 2))
+        n, m = len(cells), len(cols)
+        best = {}  # (i, j) -> (cost, path)
+
+        def go(i, j):
+            if i == n:
+                return 0.0, []
+            if m - j < n - i:
+                return float("inf"), []
+            if (i, j) not in best:
+                take_c, take_p = go(i + 1, j + 1)
+                skip_c, skip_p = go(i, j + 1)
+                take_c += cost(cells[i], cols[j])
+                best[(i, j)] = (take_c, [j] + take_p) if take_c <= skip_c else (skip_c, skip_p)
+            return best[(i, j)]
+        return go(0, 0)[1]
+
+    @staticmethod
+    def _reread(img, scale, x0, y0, x1, y1) -> str | None:
+        """Single-line OCR of one table cell (short labels such as 'IT' are often skipped in full-page mode)."""
+        try:
+            box = tuple(int(v * scale) for v in (max(0, x0), max(0, y0), x1, y1))
+            crop = img.crop(box)
+            crop = crop.resize((crop.width * 3, crop.height * 3), Image.LANCZOS)
+            t = pytesseract.image_to_string(crop, config="--psm 7").strip()
+            t = re.sub(r"[^\w%.,&/() -]", "", t).strip()
+            # labels only: a re-read figure from a partial crop is not trustworthy, so figures stay "(unreadable)"
+            return t if 1 <= len(t) <= 40 and any(ch.isalpha() for ch in t) and not any(ch.isdigit() for ch in t) else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _ocr(img: Image.Image):
+        """OCR on a cleaned copy: RGB/grayscale, autocontrast, small images upscaled 2x. Boxes are mapped back."""
+        from PIL import ImageOps
+        g = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+        g = ImageOps.autocontrast(g.convert("L"))
+        scale = 2.0 if max(g.size) < 1200 else 1.0
+        if scale != 1.0:
+            g = g.resize((int(g.width * scale), int(g.height * scale)), Image.LANCZOS)
+        d = pytesseract.image_to_data(g, output_type=pytesseract.Output.DICT, config="--psm 3")
+        if scale != 1.0:
+            for k in ("left", "top", "width", "height"):
+                d[k] = [int(v / scale) for v in d[k]]
+        return d, scale, g
+
+    def _generate_grounded_description(self, fp: str, img: Image.Image, lines: list[dict], full_text: str) -> str:
+        """Layout summary built only from text OCR actually read: the top line as title, numeric lines as metrics."""
+        w, h = img.size
+        top_lines = [l["text"] for l in sorted(lines, key=lambda l: l["y0"]) if l["y0"] < h * 0.25 and len(l["text"]) > 3]
+        title = top_lines[0] if top_lines else None
+        metrics = [l["text"] for l in lines if any(c.isdigit() for c in l["text"]) and any(c.isalpha() for c in l["text"])]
+        parts = [f"Image{f' titled {title!r}' if title else ''} ({w}x{h} pixels) with {len(lines)} lines of readable text."]
         if metrics:
-            parts.append("Visible metrics and labels include: " + "; ".join(metrics[:12]) + ".")
-        if "trend" in full_text.lower() or "apr" in full_text.lower() or "sep" in full_text.lower():
-            parts.append("Visual trend or timeline section visible across monthly periods.")
-            
+            parts.append("Lines with figures: " + "; ".join(metrics[:12]) + ".")
         return " ".join(parts)

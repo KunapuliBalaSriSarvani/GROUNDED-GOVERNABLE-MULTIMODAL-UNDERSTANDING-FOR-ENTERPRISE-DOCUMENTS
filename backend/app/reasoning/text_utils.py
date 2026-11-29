@@ -47,6 +47,8 @@ def stem(w: str) -> str:
         w = w[:-3] + "y"
     elif len(w) > 3 and w.endswith("s") and not w.endswith("ss") and not w.endswith("us"):
         w = w[:-1]
+    if len(w) > 6 and w.endswith("tion"):
+        w = w[:-3]                      # completion/complete -> complet, activation/activate -> activat
     if len(w) > 7 and w.endswith("ment"):
         w = w[:-4]
     if len(w) > 5 and w.endswith("ing"):
@@ -122,3 +124,99 @@ def join_unique(parts: Iterable[str]) -> str:
             seen.add(k)
             out.append(p)
     return " ".join(out)
+
+
+# Interchangeable business terms (a small, document-independent thesaurus). A question term counts as present when
+# it, or a word from its group, occurs in the text. Groups are kept narrow: only words a reader would accept as the
+# same thing in a policy, contract, report or meeting. Shown in the audit trail as "matched via".
+CONCEPT_GROUPS = [
+    "interval frequency every cycle periodicity recurrence",
+    "deadline due expiry expire expiration lapse",
+    "cost price fee charge",
+    "approval approve authorisation authorization authorize authorise sign-off",
+    "employee staff personnel worker headcount",
+    "manager supervisor",
+    "require requirement mandatory prerequisite necessary compulsory",
+    "contact email phone telephone",
+    "salary wage compensation remuneration",
+    "leave vacation holiday",
+    "revenue sales turnover income",
+    "refund reimbursement reimburse",
+    "penalty fine",
+    "limit cap ceiling",
+    "begin start commence",
+    "pending outstanding remaining incomplete",
+    "course training module programme program",
+    "score mark grade",
+    "meeting call session",
+    "increase rise growth grew",
+    "decrease decline drop fell reduction",
+    "duration length",
+    "customer client",
+    "vendor supplier",
+    "invoice bill",
+    "purchase buy procure procurement",
+    "delete remove erase",
+    "error defect bug fault",
+    "risk hazard threat",
+]
+EQUIV: dict = {}
+for _g in CONCEPT_GROUPS:
+    _stems = {stem(w) for w in _g.split()}
+    for _s in _stems:
+        EQUIV.setdefault(_s, set()).update(_stems)
+
+
+# One-directional: a question about a length of time is answered by a passage stating hours, days, months ...
+_TIME_UNITS = {stem(w) for w in "second minute hour day week month year".split()}
+_MONEY = {stem(w) for w in "rupee rupees inr rs usd dollar eur euro gbp pound".split()}
+for _w in "duration length interval frequency period time deadline due".split():
+    EQUIV.setdefault(stem(_w), {stem(_w)}).update(_TIME_UNITS)
+for _w in "price cost fee charge".split():
+    EQUIV.setdefault(stem(_w), {stem(_w)}).update(_MONEY)
+
+_FOCUS = re.compile(r"\b(?:what|which)(?:\s+is|\s+are|\s+was|\s+were|'s)\s+(?:the\s+|a\s+|an\s+)?"
+                    r"((?:[a-z-]+\s+){0,2}?[a-z-]+)\s+(?:of|for|in|on|to|per|at)\b")
+_COST_Q = re.compile(r"\bhow\s+much\b.*\b(cost|costs|charge|charged|pay|paid|fee)\b")
+
+
+def focus_term(question: str):
+    """The attribute a 'what is the X of Y' question asks for (X), stemmed; None when there is no such pattern."""
+    q = question.lower()
+    m = _FOCUS.search(q)
+    if m:
+        w = m.group(1).split()[-1]
+        if w not in STOPWORDS and w not in GENERIC:
+            return stem(w)
+    m = _COST_Q.search(q)
+    return stem(m.group(1)) if m else None
+
+
+def equivalents(term: str) -> set:
+    return EQUIV.get(term, {term}) | {term}
+
+
+def term_in(term: str, have: set) -> bool:
+    return term in have or bool(EQUIV.get(term, set()) & have)
+
+
+def matched_share(terms: List[str], text_stems: List[str], weights: dict | None = None) -> float:
+    """Weighted share of question terms found in the text. Exact matches first; a synonym match must use a word
+    not already used by another term, so 'training' cannot stand for both 'training' and 'course'."""
+    if not terms:
+        return 0.0
+    w = {t: (weights or {}).get(t, 1.0) for t in terms}
+    have = set(text_stems)
+    used, got = set(), 0.0
+    for t in terms:
+        if t in have:
+            used.add(t)
+            got += w[t]
+    for t in terms:
+        if t in have:
+            continue
+        free = (EQUIV.get(t, set()) & have) - used
+        if free:
+            used.add(sorted(free)[0])
+            got += w[t]
+    return got / sum(w.values())

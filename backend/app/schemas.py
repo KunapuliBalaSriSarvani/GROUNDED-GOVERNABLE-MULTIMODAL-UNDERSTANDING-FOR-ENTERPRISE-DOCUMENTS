@@ -44,18 +44,23 @@ class DocumentRecord(BaseModel):
     document_id: str = Field(default_factory=lambda: f"doc_{uuid4().hex[:12]}")
     filename:str; modality:Modality; mime_type:str; size_bytes:int; sha256:str
     user_id: str = "default"
+    workspace_id: Optional[str] = None
     uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     status: Literal["processing","ready","failed"] = "processing"
     evidence_unit_count: int = 0
     processing_warnings: List[ProcessingWarning] = Field(default_factory=list)
     processing_error: Optional[str] = None
+    processing_ms: Optional[float] = None
 
 class QueryRequest(BaseModel):
     query:str = Field(min_length=1, max_length=2000); document_ids: Optional[List[str]] = None; top_k: int = Field(default=10, ge=1, le=50)
+    workspace_id: Optional[str] = None
 
 class Citation(BaseModel):
     evidence_id:str; document_id:str; filename:str; location:str
     quoted_text:str; entailment_score:float; modality:str
+    page_number: Optional[int] = None; timestamp_start_ms: Optional[int] = None
+    timestamp_end_ms: Optional[int] = None; source_type: Optional[str] = None
 
 class ClaimVerdict(BaseModel):
     claim_text:str; cited_evidence_ids: List[str]
@@ -79,6 +84,7 @@ class AnswerResult(BaseModel):
     scoped_document_ids: List[str] = Field(default_factory=list)
     latency_ms: Optional[float]=None; provider_used: Optional[str]=None
     intent: Optional[str]=None; gate_explanation: Optional[str]=None
+    workspace_id: Optional[str]=None
 
 class UserRecord(BaseModel):
     user_id: str = Field(default_factory=lambda: f"u_{uuid4().hex[:8]}")

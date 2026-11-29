@@ -7,6 +7,8 @@ sys.path.insert(0, str(BACKEND_DIR))
 os.environ["MMQA_DATA_DIR"] = tempfile.mkdtemp(prefix="mmqa_test_")
 os.environ.setdefault("MMQA_ENV", "test")
 os.environ["MMQA_SKIP_DOTENV"] = "1"
+os.environ.setdefault("MMQA_INGEST_SYNC", "true")   # uploads finish before the response in tests
+os.environ.setdefault("MMQA_SEMANTIC", "off")
 os.environ.pop("LLM_API_KEY", None)          # tests never call a remote model
 for k in ("AUTH", "UPLOAD", "QUERY"):
     os.environ.setdefault(f"MMQA_RATE_LIMIT_{k}_PER_MIN", "10000")

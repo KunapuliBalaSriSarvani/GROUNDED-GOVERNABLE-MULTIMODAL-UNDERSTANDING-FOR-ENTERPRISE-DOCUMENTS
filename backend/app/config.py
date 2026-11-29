@@ -33,6 +33,10 @@ MIN_PASSWORD_LENGTH = int(os.environ.get("MMQA_MIN_PASSWORD_LENGTH", "8"))
 TOKEN_TTL_HOURS = int(os.environ.get("MMQA_TOKEN_TTL_HOURS", "24"))
 RATE_LIMIT_AUTH = int(os.environ.get("MMQA_RATE_LIMIT_AUTH_PER_MIN", "10"))
 RATE_LIMIT_UPLOAD = int(os.environ.get("MMQA_RATE_LIMIT_UPLOAD_PER_MIN", "20"))
+MAX_MEDIA_MINUTES = float(os.environ.get("MMQA_MAX_MEDIA_MINUTES", "60"))
+INGEST_SYNC = os.environ.get("MMQA_INGEST_SYNC", "false").lower() == "true"
+INGEST_WORKERS = int(os.environ.get("MMQA_INGEST_WORKERS", "2"))
+MEDIA_TOKEN_MINUTES = int(os.environ.get("MMQA_MEDIA_TOKEN_MINUTES", "30"))
 RATE_LIMIT_QUERY = int(os.environ.get("MMQA_RATE_LIMIT_QUERY_PER_MIN", "60"))
 
 

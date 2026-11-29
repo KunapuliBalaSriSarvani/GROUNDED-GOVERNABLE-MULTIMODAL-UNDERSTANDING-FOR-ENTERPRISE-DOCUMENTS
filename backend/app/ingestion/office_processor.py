@@ -8,7 +8,7 @@ Everything is read with pure-Python libraries (python-docx, openpyxl, python-ppt
 Old binary formats (.doc, .xls, .ppt) are refused at upload with a request to save in the modern format.
 """
 from __future__ import annotations
-import io, re, tempfile
+import io, os, re, tempfile
 from typing import Iterable, List, Optional
 from app.schemas import EvidenceUnit, Modality, ProcessingWarning
 from app.ingestion.base import ModalityProcessor, ProcessorResult
@@ -49,9 +49,13 @@ def _ocr_picture(blob: bytes, doc_id: str, modality: Modality, source: str, **lo
         im = Image.open(io.BytesIO(blob))
         if min(im.size) < 80:              # icons and bullets
             return []
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as f:
-            im.convert("RGB").save(f.name)
-            r = ImageProcessor().process(f.name, doc_id)
+        fd, path = tempfile.mkstemp(suffix=".png")     # closed before use: Windows cannot reopen an open temp file
+        os.close(fd)
+        try:
+            im.convert("RGB").save(path)
+            r = ImageProcessor().process(path, doc_id)
+        finally:
+            os.remove(path)
     except Exception:
         return []
     out = []

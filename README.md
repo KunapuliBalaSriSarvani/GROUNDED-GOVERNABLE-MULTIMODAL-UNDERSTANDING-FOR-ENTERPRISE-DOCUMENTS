@@ -1,168 +1,94 @@
-# AIML-35 · Grounded Document Intelligence
+# Groundwork — answers your documents can prove
 
-Ask questions about your organisation's PDFs, scanned forms, dashboards, meeting recordings and training videos —
-and get answers that **quote the exact source** (page and region, image area, or time stamp), are **checked claim by
-claim before release**, and **say "not in the documents" instead of guessing**. Every answer is logged in a
-**tamper-evident audit trail** you can export for reviewers.
+**AIML-35 · Grounded, Governable Multimodal Understanding for Enterprise Documents** (KL University capstone, v6)
 
-Built for small and mid-sized organisations — compliance, HR, operations, training, audit — that need answers they
-can defend, without sending confidential files to a third party.
+Ask questions about your organisation's PDFs, scanned forms, dashboards, meeting recordings and training videos.
+Every answer:
+- **quotes the exact source** (a PDF page with the passage outlined, an image region, a video frame, or a moment
+  in a recording);
+- is **checked claim by claim before release**;
+- says **"not in the documents"** instead of guessing;
+- is written to a **tamper-evident audit log** that teams can export for reviewers.
 
 | | |
 | --- | --- |
-| Files | PDF (digital and scanned), PNG/JPEG, WAV/MP3/M4A, MP4, TXT/Markdown |
-| Answers | Located citations · claim-level verification · relevance check · five-state confidence gate |
-| Governance | Per-user isolation · permanent deletion · hash-chained audit log · CSV/JSON verification records |
-| Runs on | One CPU server (no GPU). Optional free LLM through any OpenAI-compatible API |
+| Formats | PDF (digital and scanned), PNG/JPEG (OCR with table rebuilding), WAV/MP3/M4A (speech-to-text), MP4/MOV (frames + soundtrack), TXT/Markdown/CSV |
+| Answers | Located citations with a source viewer · claim-level verification · relevance check · five-state confidence gate |
+| Teams | Private and team workspaces · owner/admin/editor/viewer roles · workspace activity log |
+| Governance | Hash-chained audit log with one-click verification · CSV/JSON verification records · permanent deletion |
+| Runs on | One CPU server, no GPU. Free hosting guide included. An LLM (Gemini free tier or any OpenAI-compatible API) and semantic models are optional. |
 
-## How an answer is produced
+![Ask page](docs/screenshots/ask.png)
 
-```
-upload ──► detect type ──► text / PDF / image (OCR) / audio (Whisper) / video (frames + OCR + audio)
-                                    │
-                         evidence units with exact locations (page+box, pixel region, time span, frame)
-                                    │
-question ──► intent ──► scoped retrieval (BM25 + TF-IDF, rank fusion) over the documents YOU selected
-                                    │
-              draft claims, each quoting its evidence (local engine, or LLM restricted to quotes)
-                                    │
-              verify each claim:  quote found in source? · words/numbers supported? · answers the question?
-                                    │
-              gate:  answered · answered (low confidence) · abstained: no evidence / low confidence / conflicting
-                                    │
-              answer + citations ──► history + hash-chained audit entry
-```
+## Results (blind benchmark, 52 questions frozen before the first run)
 
-Question types handled without any document-specific rules:
+| | Precision | Coverage | Unanswerable declined | p95 latency |
+| --- | --- | --- | --- | --- |
+| First run (primary, unbiased) | 87.1 % | 79.5 % | 11 / 13 | 12 ms |
+| v6.0.0 after general fixes (optimistic) | 97.2 % | 92.3 % | 13 / 13 | 12 ms |
+| BM25 top-1 baseline | 74.0 % | 100 % | 0 / 13 | – |
 
-* **Facts** — "How often is refresher training required?" → the sentence that says so, with page and region.
-* **Full text / transcript** — "Give me the text of the audio file" → the transcript in reading order.
-* **Summary** — "Summarise this document" → its most central sentences, each quoted and cited.
-* **Tables and dashboards** — "Which team has the most pending items?" → computed from the table row, ties reported.
-* **Image regions** — "What is shown in the top-right of the dashboard?" → text located in that area.
-* **Pages** — "Which page has the emergency contacts?" → page number with the quoted line.
-* **Several questions at once** — "What is the purpose? What is the policy ID?" → answered separately.
-* **Unanswerable** — "What is the training budget for 2035?" → declined, naming the words the documents never mention.
+Method, ablations, calibration and every error: [docs/EVALUATION.md](docs/EVALUATION.md). To reproduce:
+`python evaluation/run_evaluation.py`.
 
-## Quick start (local)
+## Quick start
 
-Prerequisites: Python 3.11–3.12, [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), FFmpeg.
-
+**Docker (any OS):**
 ```bash
-# Windows: winget install UB-Mannheim.TesseractOCR Gyan.FFmpeg    macOS: brew install tesseract ffmpeg
-# Ubuntu:  sudo apt install tesseract-ocr ffmpeg
-python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r backend/requirements.txt
-cp .env.example .env                                 # optional: add a free LLM key
-uvicorn app.main:app --app-dir backend --reload --port 8000
+cp .env.example .env
+python3 -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32))" >> .env
+docker compose up -d --build          # http://localhost:8000
 ```
 
-Open <http://localhost:8000>, create an account, upload files, tick the documents to search and ask.
+**Without Docker** (Python 3.11–3.12 with [Tesseract](https://github.com/tesseract-ocr/tesseract) and FFmpeg installed):
+```bash
+cd backend
+pip install -r requirements.txt
+python scripts/fetch_models.py        # optional: semantic layer, about 125 MB
+uvicorn app.main:app --app-dir . --port 8000
+```
+Open http://localhost:8000, create an account, upload files from `backend/tests/fixtures/` and ask.
 
-## Deploy (Railway, recommended)
+## Deploy for free
+- **Permanent site:** Oracle Cloud Always Free ARM VM + Docker Compose + Cloudflare Tunnel →
+  [deploy/ORACLE_FREE_TIER.md](deploy/ORACLE_FREE_TIER.md)
+- **Demo from a laptop with a public link:** [deploy/LAPTOP_DEMO.md](deploy/LAPTOP_DEMO.md)
+- **Why not GitHub Pages, Netlify, Vercel or Railway, and why Docker:** [docs/TECH_DECISIONS.md](docs/TECH_DECISIONS.md)
 
-Railway builds the included `Dockerfile` straight from GitHub, keeps documents on a persistent volume and scales
-the server up to 8 GB RAM on the Hobby plan.
-
-1. Push this repository to GitHub (public or private).
-2. On [railway.com](https://railway.com) → **New Project → Deploy from GitHub repo** → pick the repo.
-3. Service → **Settings → Volumes → Add volume**, mount path **`/data`**.
-4. Service → **Variables**:
-   * `JWT_SECRET` = 64 random hex characters (`python -c "import secrets; print(secrets.token_hex(32))"`)
-   * optional `LLM_API_KEY` (+ `LLM_MODEL`, `LLM_BASE_URL`) — see below
-5. **Settings → Networking → Generate domain**. Health check: `/api/health`.
-6. Every `git push` to the default branch redeploys automatically.
-
-Memory: 1 GB is enough for documents and the `base` speech model; give 2 GB for long recordings or `WHISPER_MODEL=small`.
-If the volume reports permission errors, add the variable `RAILWAY_RUN_UID=0`.
-
-**Any other host** (VPS, on-premises, Render, Fly.io, Azure/AWS container services): the same image runs anywhere
-Docker runs — `docker compose up -d` with the included `docker-compose.yml`. Mount a persistent volume at `/data`.
-
-## Optional: free LLM drafting with governance
-
-Without a key, the local engine answers by quoting the best sentences — fully offline. With a key, an LLM drafts
-the answer, but **only as claims that quote the retrieved evidence**:
-
-* claims whose quote is not found in the cited evidence are dropped before verification;
-* the remaining claims pass the same entailment, relevance and confidence checks as local answers;
-* the text shown is rebuilt from surviving claims, so no unquoted sentence reaches the user;
-* table/value/region questions stay deterministic; errors or rate limits fall back to the local engine.
-
-| Provider | `LLM_BASE_URL` | `LLM_MODEL` (check the provider's current list) |
-| --- | --- | --- |
-| Google Gemini (free key: aistudio.google.com) | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-flash-latest` |
-| Groq (free tier) | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
-| Local Ollama (no data leaves the server) | `http://localhost:11434/v1` | e.g. `llama3.1` |
-
-> Data notice for clients: free API tiers may use submitted text to improve the provider's products. For
-> confidential documents use the local engine (default), a paid tier with a no-training agreement, or Ollama.
+## Documentation
+| | |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, release rules, data model, failure handling |
+| [docs/TECH_DECISIONS.md](docs/TECH_DECISIONS.md) | Each choice in the recommended stack, hosting, Docker |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | Benchmarks, metrics, ablations, limitations |
+| [docs/VIVA_FAQ.md](docs/VIVA_FAQ.md) | Short answers to likely review questions |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | What changed in v6 and what was kept |
+| `/docs` on a running server | Interactive API reference (OpenAPI) |
 
 ## Configuration
-
-All settings are environment variables; see [`.env.example`](.env.example). The important ones:
+All settings are environment variables, documented in [.env.example](.env.example). The most used:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MMQA_ENV` | `development` (`production` in Docker) | Production refuses to start without `JWT_SECRET` |
-| `JWT_SECRET` | random per install (dev) | Signs session tokens (32+ characters in production) |
-| `MMQA_DATA_DIR` | `./data` (`/data` in Docker) | Documents, SQLite database, audit log |
-| `LLM_API_KEY` / `LLM_MODEL` / `LLM_BASE_URL` | unset | Optional LLM drafting |
-| `WHISPER_MODEL` | `base` | Speech model: `tiny`, `base`, `small` |
-| `MMQA_MAX_UPLOAD_MB` | `200` | Upload size limit |
-| `MMQA_RATE_LIMIT_*_PER_MIN` | 10 / 20 / 60 | Sign-in, upload and query limits per IP |
-| `MMQA_ENABLE_DEMO` | `false` | Shared demo workspace button |
+| `JWT_SECRET` | random file in dev | Required in production (32+ characters) |
+| `LLM_API_KEY`, `LLM_MODEL` | empty | Optional LLM drafting; claims must still quote the evidence |
+| `MMQA_SEMANTIC` | `auto` | Dense retrieval + NLI when the models are present |
+| `MMQA_VISION` | `off` | AI image descriptions (flagged, never counted as verified) |
+| `MMQA_MAX_UPLOAD_MB` / `MMQA_MAX_MEDIA_MINUTES` | 200 / 60 | Upload limits |
+| `MMQA_ENABLE_DEMO` | `false` | One-click demo workspace on the sign-in page |
 
-## Governance and security
-
-* **Isolation** — every query, file and audit read is filtered by the signed-in user; other users' documents
-  return 404.
-* **Deletion** — removes the file, its evidence and its record; optionally also the saved answers that used it.
-* **Audit trail** — each query stores retrieved evidence, claims, scores, gate decision, provider and latency. Rows
-  are SHA-256 hash-chained; **Audit History → Verify audit chain** (or `GET /api/audit/verify`) detects edits.
-* **Verification records** — `GET /api/history/export?format=csv|json` (buttons in Audit History).
-* **Accounts** — bcrypt password hashes, minimum 8 characters, signed JWTs with expiry, per-IP rate limits,
-  security headers, no default or demo credentials.
-
-Known limits: single server process (SQLite); English-centric OCR and speech; the verifier is lexical, so a correct
-paraphrase may be scored lower than a quote; no single sign-on yet.
-
-## API
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/auth/signup`, `/api/auth/login` | Create account / sign in (returns bearer token) |
-| POST | `/api/upload` | Upload and process one file |
-| POST | `/api/query` | `{"query": "...", "document_ids": [...]}` → answer, claims, citations, status |
-| GET | `/api/documents`, `/api/documents/{id}`, `/api/documents/{id}/evidence`, `/api/documents/{id}/file` | Library |
-| DELETE | `/api/documents/{id}?purge_history=true` | Permanent deletion |
-| GET | `/api/history`, `/api/history/export?format=csv\|json` | Saved answers / verification records |
-| GET | `/api/audit/{query_id}`, `/api/audit/verify` | Audit trail of one query / chain integrity |
-| GET | `/api/dashboard`, `/api/health`, `/api/config` | Status |
-
-Interactive documentation: `/docs` on a running server.
-
-## Tests and evaluation
-
+## Development
 ```bash
 pip install -r backend/requirements-dev.txt
-cd backend && pytest -q                      # 71 tests; speech tests skip without Whisper weights / Windows TTS
-cd .. && python evaluation/run_evaluation.py # writes evaluation/results/summary.md
+cd backend && pytest -q                  # 116 tests: ingestion, answering, roles, robustness, semantic layer
+python ../evaluation/run_evaluation.py   # benchmarks, ablations, charts
 ```
+After upgrading an existing installation, rebuild the extracted evidence with
+`python backend/scripts/reprocess_all.py`.
 
-Results of v5.0.0 (local engine, 2-vCPU Linux, no GPU):
+## Team
+Kunapuli Bala Sri Sarvani (2300030957) · Tanneru Sutej (2300031934) · Aramalla Jayanth Reddy (2300033175) ·
+Indemandala Pavani (2300033668). Guide: Dr. D. Srinivasa Rao. Department of CSE, KL University.
 
-| Set | Precision when answering | Coverage | Unanswerable declined | Baseline B0 (top BM25 passage) |
-| --- | --- | --- | --- | --- |
-| Fixture: policy PDF, dashboard image, meeting transcript, procedure video (24 + 4 questions) | 95.2 % (20/21) | 87.5 % | 4 / 4 | 62.5 %, declines none |
-| Held-out policy document (10 + 3 questions) | 100 % (10/10) | 100 % | 3 / 3 | answers all 3 unanswerable |
-
-Median query time ≈ 5 ms. Fixture documents are synthetic and small; the held-out set is small too — treat these
-as regression checks, not a benchmark. The previous release (v4.2.0) scored 83.3 % precision and declined only 2 of 6
-held-out unanswerable questions; its answers relied partly on hard-coded rules, all removed in v5.
-
-## Project
-
-B.Tech capstone AIML-35, Department of Computer Science and Engineering, Koneru Lakshmaiah Education Foundation.
-Team: Kunapuli Bala Sri Sarvani, Tanneru Sutej, Aramalla Jayanth Reddy, Indemandala Pavani.
-Guide: Dr. D. Srinivasa Rao.
+## License
+Academic project. Add a license (for example MIT, or a proprietary licence for commercial use) before distribution.

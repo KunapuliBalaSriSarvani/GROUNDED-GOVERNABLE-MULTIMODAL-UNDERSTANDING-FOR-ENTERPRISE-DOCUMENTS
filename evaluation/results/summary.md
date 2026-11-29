@@ -1,6 +1,6 @@
 # Evaluation results
 
-Local extractive engine, no LLM. Latency over 30 runs per question (2790 timed queries): p50 6.2 ms, p95 11.8 ms.
+Local extractive engine, no LLM. Latency over 30 runs per question (2790 timed queries): p50 6.4 ms, p95 12.2 ms.
 
 ## Main results
 
@@ -28,7 +28,7 @@ Expected calibration error (10 bins, released answers): **0.222**. Area under th
 
 | Modality | Answerable | Precision | Coverage | Unanswerable declined |
 | --- | --- | --- | --- | --- |
-| audio | 5 | 100.0 % | 100.0 % | 0 / 0 |
+| audio (transcript) | 5 | 100.0 % | 100.0 % | 0 / 0 |
 | image | 15 | 100.0 % | 93.3 % | 4 / 4 |
 | mixed | 2 | 100.0 % | 100.0 % | 0 / 0 |
 | pdf | 20 | 100.0 % | 90.0 % | 7 / 7 |

@@ -46,7 +46,7 @@ def load_sets():
     fx = {"PDF": "01_Enterprise_Training_Policy.pdf", "IMAGE": "02_Operations_Dashboard.png",
           "AUDIO*": "03_Operations_Meeting_TRANSCRIPT.txt", "VIDEO": "04_Training_Procedure_Video.mp4"}
     fdocs = {k: ingest_file(v, (FIX / v).read_bytes(), "eval_fx") for k, v in fx.items()}
-    fixture = [dict(q, set="fixture", modality=q["scope"][0].lower().rstrip("*"),
+    fixture = [dict(q, set="fixture", modality={"AUDIO*": "audio (transcript)"}.get(q["scope"][0], q["scope"][0].lower()),
                     scope=[fdocs[m].document_id for m in q["scope"]], user="eval_fx")
                for q in json.loads((Path(__file__).parent / "fixture_questions.json").read_text())]
 
@@ -189,7 +189,7 @@ def charts(all_rows, ablation_rows, cal_table):
     for name, rows, style in [("Full system", all_rows, "-")] + [(k, v, "--") for k, v in ablation_rows.items()]:
         curve, aurc = risk_coverage(rows)
         if curve:
-            ax.plot([c for c, _ in curve], [r for _, r in curve], style, label=f"{name} (AURC {aurc:.3f})")
+            ax.plot([c for c, _ in curve], [r for _, r in curve], style, label=f"{name} (AURC {aurc:.4f})")
     ax.set_xlabel("Coverage (share of all questions answered)")
     ax.set_ylabel("Risk (share of released answers wrong)")
     ax.set_xlim(0, 1)

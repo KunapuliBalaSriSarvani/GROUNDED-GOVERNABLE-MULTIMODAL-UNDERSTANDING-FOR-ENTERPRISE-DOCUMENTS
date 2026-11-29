@@ -11,3 +11,6 @@ data/
 .DS_Store
 .idea/
 .vscode/
+backend/models/
+evaluation/results/all_rows.json
+*.whl

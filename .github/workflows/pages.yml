@@ -1,0 +1,24 @@
+# Optional: publish the web client on GitHub Pages (free), talking to your API server.
+# 1. Settings -> Pages -> Source: GitHub Actions.  2. Settings -> Variables -> Actions: API_URL = https://your-api-host
+# 3. On the server set MMQA_CORS_ORIGINS=https://<user>.github.io
+name: pages
+on:
+  workflow_dispatch:
+  push: { branches: [main], paths: ["frontend/**"] }
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  deploy:
+    if: ${{ vars.API_URL != '' }}
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir site && cp frontend/index.html site/index.html
+          sed -i 's|<meta name="mmqa-api" content="">|<meta name="mmqa-api" content="${{ vars.API_URL }}">|' site/index.html
+          grep -q '${{ vars.API_URL }}' site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: d
+        uses: actions/deploy-pages@v4

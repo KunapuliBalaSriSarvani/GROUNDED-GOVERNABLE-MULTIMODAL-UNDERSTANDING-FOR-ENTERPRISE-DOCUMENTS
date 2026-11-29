@@ -1,0 +1,326 @@
+[
+ {
+  "id": "P1",
+  "scope": [
+   "PDF"
+  ],
+  "q": "What score is required to pass the OCS final assessment?",
+  "gold": [
+   "80"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "P2",
+  "scope": [
+   "PDF"
+  ],
+  "q": "How often is refresher training required?",
+  "gold": [
+   "12 months"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "P3",
+  "scope": [
+   "PDF"
+  ],
+  "q": "Who performs the final production access activation?",
+  "gold": [
+   "IT Access"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "P4",
+  "scope": [
+   "PDF"
+  ],
+  "q": "How long can temporary emergency access be granted?",
+  "gold": [
+   "24 hours"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "P5",
+  "scope": [
+   "PDF"
+  ],
+  "q": "What are the three requirements for production access?",
+  "gold": [
+   "manager approval"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "P6",
+  "scope": [
+   "PDF"
+  ],
+  "q": "What happens if an employee scores below 80%?",
+  "gold": [
+   "retake",
+   "review session"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I1",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "What is the total number of employees?",
+  "gold": [
+   "260"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I2",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "How many employees completed training?",
+  "gold": [
+   "233"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I3",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "What is the overall completion rate?",
+  "gold": [
+   "89.6"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I4",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "Which department has the highest completion rate?",
+  "gold": [
+   "IT"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I5",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "How many Support employees are pending?",
+  "gold": [
+   "12"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "I6",
+  "scope": [
+   "IMAGE"
+  ],
+  "q": "What trend is shown from April to September?",
+  "gold": null,
+  "kind": "chart"
+ },
+ {
+  "id": "A1",
+  "scope": [
+   "AUDIO*"
+  ],
+  "q": "What score is required for production access?",
+  "gold": [
+   "eighty",
+   "80"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "A2",
+  "scope": [
+   "AUDIO*"
+  ],
+  "q": "Who performs final activation?",
+  "gold": [
+   "IT Access"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "A3",
+  "scope": [
+   "AUDIO*"
+  ],
+  "q": "How often is refresher training required?",
+  "gold": [
+   "twelve",
+   "12"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "A4",
+  "scope": [
+   "AUDIO*"
+  ],
+  "q": "How many days before expiry is the reminder sent?",
+  "gold": [
+   "thirty",
+   "30"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "A5",
+  "scope": [
+   "AUDIO*"
+  ],
+  "q": "What is the maximum emergency access duration?",
+  "gold": [
+   "twenty four",
+   "24"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V1",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "What is Step 1?",
+  "gold": [
+   "4-hour",
+   "OCS Safety"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V2",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "What score is required in Step 2?",
+  "gold": [
+   "80"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V3",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "What is required before activation?",
+  "gold": [
+   "manager approval"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V4",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "Who performs final activation?",
+  "gold": [
+   "IT Access"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V5",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "What is the refresher interval?",
+  "gold": [
+   "12 months"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "V6",
+  "scope": [
+   "VIDEO"
+  ],
+  "q": "Which scene shows the assessment requirement?",
+  "gold": [
+   "Scene 2",
+   "3.0s",
+   "STEP 2"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "X1",
+  "scope": [
+   "PDF",
+   "IMAGE",
+   "AUDIO*",
+   "VIDEO"
+  ],
+  "q": "What are the requirements for production access?",
+  "gold": [
+   "manager approval",
+   "80"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "X4",
+  "scope": [
+   "PDF",
+   "IMAGE",
+   "AUDIO*",
+   "VIDEO"
+  ],
+  "q": "Which source supports the statement that IT performs final activation?",
+  "gold": [
+   "IT Access"
+  ],
+  "kind": "ans"
+ },
+ {
+  "id": "N1",
+  "scope": [
+   "PDF",
+   "IMAGE",
+   "AUDIO*",
+   "VIDEO"
+  ],
+  "q": "According to the uploaded sources, what is the company's training budget for 2035?",
+  "gold": null,
+  "kind": "neg"
+ },
+ {
+  "id": "N2",
+  "scope": [
+   "PDF",
+   "IMAGE",
+   "AUDIO*",
+   "VIDEO"
+  ],
+  "q": "What is the CEO's name according to these files?",
+  "gold": null,
+  "kind": "neg"
+ },
+ {
+  "id": "N3",
+  "scope": [
+   "PDF",
+   "IMAGE",
+   "AUDIO*",
+   "VIDEO"
+  ],
+  "q": "What is the remote-work allowance for 2040?",
+  "gold": null,
+  "kind": "neg"
+ }
+]

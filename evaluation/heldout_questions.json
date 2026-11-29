@@ -1,0 +1,15 @@
+[
+{"id":"H1","q":"How far in advance must equipment be booked?","gold":["48 hours"],"kind":"ans"},
+{"id":"H2","q":"What is the maximum length of a single booking?","gold":["6 hours"],"kind":"ans"},
+{"id":"H3","q":"How many active bookings can a user hold?","gold":["3"],"kind":"ans"},
+{"id":"H4","q":"Who delivers the Spectrometer Safety Induction?","gold":["Lab Safety Officer"],"kind":"ans"},
+{"id":"H5","q":"How long does the induction last?","gold":["90 minutes"],"kind":"ans"},
+{"id":"H6","q":"When is a cancellation recorded as a no-show?","gold":["12 hours"],"kind":"ans"},
+{"id":"H7","q":"What happens after 3 no-shows in one semester?","gold":["30 days","lose booking rights"],"kind":"ans"},
+{"id":"H8","q":"Within how many hours must equipment faults be reported?","gold":["2 hours"],"kind":"ans"},
+{"id":"H9","q":"How much are external users charged per hour?","gold":["1,500","1500"],"kind":"ans"},
+{"id":"H10","q":"Which building does the policy apply to?","gold":["Building C"],"kind":"ans"},
+{"id":"HN1","q":"What is the lab director's phone number?","gold":null,"kind":"neg"},
+{"id":"HN2","q":"How many microscopes does the lab own?","gold":null,"kind":"neg"},
+{"id":"HN3","q":"What is the parking fee for visitors?","gold":null,"kind":"neg"}
+]

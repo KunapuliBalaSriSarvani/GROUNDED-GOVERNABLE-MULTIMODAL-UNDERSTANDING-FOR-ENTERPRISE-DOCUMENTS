@@ -1,0 +1,19 @@
+# Northfield Research Labs - Equipment Booking Policy
+
+## 1. Scope
+This policy applies to all staff and students who book shared laboratory equipment in Building C.
+
+## 2. Booking Rules
+Equipment must be booked through the lab portal at least 48 hours in advance. A single booking may not exceed 6 hours. Each user may hold a maximum of 3 active bookings at any time.
+
+## 3. Induction
+New users must complete the Spectrometer Safety Induction before their first booking. The induction lasts 90 minutes and is delivered by the Lab Safety Officer.
+
+## 4. Cancellations
+Bookings cancelled less than 12 hours before the start time are recorded as no-shows. Users with 3 no-shows in one semester lose booking rights for 30 days.
+
+## 5. Faults
+Equipment faults must be reported to the Facilities Desk within 2 hours of discovery. The Facilities Desk assigns a technician on the same working day.
+
+## 6. Fees
+External users are charged 1,500 rupees per hour of instrument time. Internal users are not charged.

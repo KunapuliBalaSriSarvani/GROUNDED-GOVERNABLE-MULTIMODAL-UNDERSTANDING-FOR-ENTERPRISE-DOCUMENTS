@@ -126,6 +126,10 @@ def process_document(document_id: str) -> Optional[DocumentRecord]:
         doc.status, doc.processing_error = "failed", f"Processor unavailable on this server: {e}"
     except ValueError as e:
         doc.status, doc.processing_error = "failed", str(e)
+    except RuntimeError as e:
+        # Processors raise RuntimeError with a message written for the user, e.g. "contains no recognizable speech"
+        logger.warning("Ingestion of %s stopped: %s", doc.filename, e)
+        doc.status, doc.processing_error = "failed", str(e) or "The file could not be processed."
     except Exception as e:
         logger.exception("Ingestion failed for %s", doc.filename)
         doc.status = "failed"

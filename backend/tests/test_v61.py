@@ -206,3 +206,16 @@ class TestIndexCache:
                     data={"wait": "true"})
         a = _ask(client, h, "What is the badge renewal period?", None)
         assert "24 months" in a["answer_text"] and "18 months" not in a["answer_text"]
+
+
+def test_processor_message_reaches_the_user(monkeypatch):
+    """A processor's own explanation (e.g. 'no recognizable speech') is shown, not a generic error. Runs without
+    the Whisper model, so the beep-only audio case is covered on every machine."""
+    from app.ingestion import pipeline as P
+
+    class NoSpeech:
+        def process(self, fp, did):
+            raise RuntimeError("Audio decoded successfully, but contains no recognizable speech or spoken words.")
+    monkeypatch.setitem(P._PROC, P.Modality.AUDIO, NoSpeech())
+    doc = P.ingest_file("tone.wav", fixture_path("03_Operations_Meeting.wav").read_bytes(), "u_tone_msg")
+    assert doc.status == "failed" and "no recognizable speech" in doc.processing_error.lower()

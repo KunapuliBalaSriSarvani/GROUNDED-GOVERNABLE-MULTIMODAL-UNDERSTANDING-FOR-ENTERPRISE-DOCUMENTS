@@ -32,10 +32,11 @@ class EvidenceUnit(BaseModel):
     def location_str(self) -> str:
         p = []
         if self.page_number is not None: p.append(f"page {self.page_number}")
-        if self.bbox: p.append(f"region [{self.bbox.x0:.0f},{self.bbox.y0:.0f},{self.bbox.x1:.0f},{self.bbox.y1:.0f}]")
+        if self.bbox and self.modality != Modality.VIDEO:      # a video frame box is the whole frame: time says more
+            p.append(f"region [{self.bbox.x0:.0f},{self.bbox.y0:.0f},{self.bbox.x1:.0f},{self.bbox.y1:.0f}]")
         if self.timestamp_start_ms is not None:
             s,e=self.timestamp_start_ms/1000,(self.timestamp_end_ms or self.timestamp_start_ms)/1000
-            p.append(f"{s:.1f}s–{e:.1f}s")
+            p.append(f"{s:.1f}s–{e:.1f}s" if e > s else f"at {s:.1f}s")
         if self.frame_number is not None: p.append(f"frame {self.frame_number}")
         if self.section_path: p.append(self.section_path)
         return ", ".join(p) if p else "location unknown"

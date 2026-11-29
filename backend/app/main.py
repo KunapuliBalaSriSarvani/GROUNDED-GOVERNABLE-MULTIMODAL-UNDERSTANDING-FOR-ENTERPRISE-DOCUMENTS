@@ -299,7 +299,7 @@ async def get_doc(did: str, u: str = Depends(uid)):
 @app.get("/api/documents/{did}/evidence")
 async def get_doc_evidence(did: str, u: str = Depends(uid)):
     _readable(did, u)
-    return storage.load_evidence_for_docs([did])
+    return [{**e.model_dump(mode="json"), "location": e.location_str()} for e in storage.load_evidence_for_docs([did])]
 
 
 @app.get("/api/documents/{did}/media-token")
@@ -346,7 +346,7 @@ async def evidence_detail(eid: str, u: str = Depends(uid)):
     if not ev:
         raise HTTPException(404, "Evidence not found")
     d = _readable(ev.document_id, u)
-    return {"evidence": ev, "document": {"document_id": d.document_id, "filename": d.filename,
+    return {"evidence": ev, "location": ev.location_str(), "document": {"document_id": d.document_id, "filename": d.filename,
                                          "modality": d.modality.value, "mime_type": d.mime_type},
             "has_preview": d.modality.value in ("pdf", "image", "video")}
 

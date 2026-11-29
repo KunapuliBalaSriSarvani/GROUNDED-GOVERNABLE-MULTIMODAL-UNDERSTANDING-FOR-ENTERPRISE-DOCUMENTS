@@ -280,8 +280,8 @@ def superlative(q: str, units: Sequence[EvidenceUnit], direction: str) -> Option
             top = [r for v, r in vals if v == best]
             names = " and ".join(r[0] for r in top)
             verb = "have" if len(top) > 1 else "has"
-            rows_text = " ; ".join(" | ".join(r) for r in top)
-            ans = f"{names} {verb} the {word} {h} ({top[0][ci]}). Table row{'s' if len(top) > 1 else ''}: {rows_text}"
+            rows_text = " ; ".join(", ".join(f"{t.header[k]} {r[k]}" for k in range(1, min(len(r), len(t.header)))) for r in top)
+            ans = f"{names} {verb} the {word} {h} ({top[0][ci]}). Row{'s' if len(top) > 1 else ''}: {rows_text}."
             claims = [DraftClaim(f"{r[0]} {h} {r[ci]}", [t.unit.evidence_id], "superlative", quote=" | ".join(r)) for r in top]
             return DraftAnswer(ans, claims, "[table_superlative]")
 

@@ -14,7 +14,7 @@ CI runs the same script on every push and uploads the results.
 | --- | --- | --- | --- |
 | Fixture | Training policy PDF, operations dashboard PNG, meeting transcript, procedure video | 28 (24 answerable, 4 not) | Written together with the system; used as a regression set. |
 | Held-out | Lab equipment booking policy (text) | 13 (10 + 3) | Never used to write or tune rules. |
-| **Blind benchmark** | 4 new documents: travel and expense policy PDF, incident dashboard PNG, vendor contract (Markdown), onboarding video | **52 (39 + 13)** | Documents and questions were committed (commit `9472266`) **before the engine was ever run on them**. |
+| **Blind benchmark** | 4 new documents: travel and expense policy PDF, incident dashboard PNG, vendor contract (Markdown), onboarding video | **52 (39 + 13)** | Documents and questions were committed (commit `3e77dea`) **before the engine was ever run on them**. |
 
 Unanswerable questions in the blind benchmark come in five types:
 - **NT1**: absent topic

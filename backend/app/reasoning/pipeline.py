@@ -20,6 +20,7 @@ from app.verification.relevance import RELEVANCE_MIN, absent_terms, out_of_scope
 logger = logging.getLogger(__name__)
 
 COMPUTED = {"superlative", "region", "document", "table"}
+AI_SOURCE, AI_CAP = "image_ai_description", 0.5     # see app.semantic
 LOCATION_WORDS = ("page", "region", "timestamp", "frame", "located")
 
 
@@ -29,6 +30,9 @@ class QueryPipeline:
         self.provider = provider
         self.local = provider if isinstance(provider, EvidenceSynthesisProvider) else EvidenceSynthesisProvider()
         self.scorer = LexicalEntailmentScorer()
+        self.dense = None          # app.semantic.DenseIndex when installed
+        self.nli = None            # app.semantic.NLI when installed
+        self.semantic_status = {"mode": "off", "dense_retrieval": None, "nli": None, "vision": None}
 
     # ------------------------------------------------------------------ entry point
     def answer(self, req: QueryRequest, user_id: str) -> AnswerResult:
@@ -75,6 +79,12 @@ class QueryPipeline:
                 ev = scope_units
             else:
                 ev = [u for u, _ in self.retriever.search(sq, document_ids=scope, top_k=max(req.top_k, 15))]
+                if self.dense is not None:
+                    try:
+                        ev = self.dense.fuse(sq, ev, scope_units, top_k=max(req.top_k, 15))
+                    except Exception as e:
+                        logger.warning("dense retrieval skipped: %s", e)
+                        notes.append(f"dense_retrieval_error: {type(e).__name__}")
                 ev = self._with_neighbours(ev, scope_units)
             if not ev:
                 continue
@@ -187,9 +197,27 @@ class QueryPipeline:
         if rel < RELEVANCE_MIN:
             return ClaimVerdict(claim_text=c.text, cited_evidence_ids=valid, entailment_label="not_relevant",
                                 entailment_score=0.0, relevance_score=rel, origin=c.origin)
-        score = round(ent.score * (0.4 + 0.6 * rel), 4)
-        return ClaimVerdict(claim_text=c.text, cited_evidence_ids=valid, entailment_label=ent.label,
-                            entailment_score=score, relevance_score=rel, origin=c.origin)
+        label, base = ent.label, ent.score
+        p_ent = p_con = None
+        if self.nli is not None and c.origin not in COMPUTED:
+            try:
+                r = self.nli.score(" ".join(u.text for u in units), c.text)
+                p_ent, p_con = round(r["entailment"], 4), round(r["contradiction"], 4)
+                if p_con > 0.6 and p_con > p_ent:
+                    label, base = "not_entailed", 0.0          # the evidence says the opposite
+                else:
+                    base = 0.5 * base + 0.5 * p_ent
+                    if label == "not_entailed" and p_ent > 0.8:
+                        label = "partially_entailed"
+            except Exception as e:
+                logger.warning("NLI skipped: %s", e)
+        ai_only = all(u.source_type == AI_SOURCE for u in units)
+        score = round(base * (0.4 + 0.6 * rel), 4)
+        if ai_only:
+            score = min(score, AI_CAP)
+        return ClaimVerdict(claim_text=c.text, cited_evidence_ids=valid, entailment_label=label,
+                            entailment_score=score, relevance_score=rel, origin=c.origin,
+                            nli_entailment=p_ent, nli_contradiction=p_con, ai_generated_source=ai_only)
 
     def _verify_and_release(self, result, drafts, ev_by_id, docs, t0, user_id, notes):
         verdicts: List[ClaimVerdict] = []

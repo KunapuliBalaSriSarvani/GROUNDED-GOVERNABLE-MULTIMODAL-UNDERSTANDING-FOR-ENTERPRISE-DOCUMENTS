@@ -68,6 +68,8 @@ class ClaimVerdict(BaseModel):
     entailment_score: float
     relevance_score: Optional[float] = None
     origin: Optional[str] = None
+    nli_entailment: Optional[float] = None; nli_contradiction: Optional[float] = None
+    ai_generated_source: bool = False
 
 class AnswerStatus(str, Enum):
     ANSWERED="answered"; ANSWERED_LOW_CONFIDENCE="answered_low_confidence"

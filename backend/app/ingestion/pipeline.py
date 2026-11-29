@@ -19,6 +19,7 @@ from app.ingestion.pdf_processor import PDFProcessor
 from app.ingestion.image_processor import ImageProcessor
 from app.ingestion.audio_processor import AudioProcessor
 from app.ingestion.video_processor import VideoProcessor
+from app.ingestion.office_processor import SlidesProcessor, SpreadsheetProcessor, WordProcessor
 from app import storage
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,10 @@ _PROC = {
     Modality.PDF: PDFProcessor(),
     Modality.IMAGE: ImageProcessor(),
     Modality.AUDIO: AudioProcessor(),
-    Modality.VIDEO: VideoProcessor()
+    Modality.VIDEO: VideoProcessor(),
+    Modality.WORD: WordProcessor(),
+    Modality.SPREADSHEET: SpreadsheetProcessor(),
+    Modality.SLIDES: SlidesProcessor(),
 }
 
 # Hooks run after evidence is saved (e.g. dense embeddings, vision descriptions). Failures never fail ingestion.

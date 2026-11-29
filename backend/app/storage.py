@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib, json, sqlite3, threading, shutil, logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 from app.config import DB_PATH, UPLOADS_DIR
 from app.schemas import DocumentRecord, EvidenceUnit, UserRecord
 
@@ -111,6 +111,7 @@ def delete_document(did: str, uid: str, authorised: bool = False) -> bool:
         c.execute("DELETE FROM evidence WHERE document_id=?", (did,))
         c.execute("DELETE FROM embeddings WHERE document_id=?", (did,))
         deleted_rows = c.execute("DELETE FROM documents WHERE document_id=?", (did,)).rowcount
+    _evidence_changed(did)
 
     # Clean up physical storage safely
     dest = UPLOADS_DIR / did
@@ -122,6 +123,22 @@ def delete_document(did: str, uid: str, authorised: bool = False) -> bool:
 
     return deleted_rows > 0
 
+_evidence_listeners = []
+
+
+def on_evidence_change(fn):
+    """Register fn(document_id) to be called after a document's evidence is written or removed (index cache)."""
+    _evidence_listeners.append(fn)
+
+
+def _evidence_changed(did: str):
+    for fn in _evidence_listeners:
+        try:
+            fn(did)
+        except Exception:
+            logger.exception("evidence listener failed")
+
+
 def save_evidence(units: List[EvidenceUnit]):
     if not units:
         return
@@ -130,6 +147,19 @@ def save_evidence(units: List[EvidenceUnit]):
             "INSERT OR REPLACE INTO evidence VALUES(?, ?, ?)",
             [(u.evidence_id, u.document_id, u.model_dump_json()) for u in units]
         )
+    for did in {u.document_id for u in units}:
+        _evidence_changed(did)
+
+
+def evidence_order(doc_ids: List[str]) -> dict:
+    """Position of each document's first evidence row, so cached indexes keep the storage order."""
+    if not doc_ids:
+        return {}
+    ph = ",".join("?" for _ in doc_ids)
+    with _lock, _c() as c:
+        rows = c.execute(f"SELECT document_id, MIN(rowid) FROM evidence WHERE document_id IN ({ph}) "
+                         "GROUP BY document_id", doc_ids).fetchall()
+    return {r[0]: r[1] for r in rows}
 
 def load_evidence_for_docs(doc_ids: List[str]) -> List[EvidenceUnit]:
     if not doc_ids:
@@ -193,36 +223,35 @@ def get_query_history(uid: str, limit: int = 50) -> List[dict]:
             (uid, limit)
         ).fetchall()
 
-    user_docs = {d.document_id: d.filename for d in list_documents(uid)}
-    out = []
+    extras = []
     for r in rows:
-        extra_data = {}
-        if len(r) > 6 and r[6]:
-            try:
-                extra_data = json.loads(r[6])
-            except Exception:
-                pass
-
-        # Check document existence for honesty in history references
-        scoped_ids = extra_data.get("scoped_document_ids", [])
-        sources_info = []
-        for did in scoped_ids:
-            if did in user_docs:
-                sources_info.append({"document_id": did, "filename": user_docs[did], "status": "active"})
-            else:
-                sources_info.append({"document_id": did, "filename": extra_data.get("filenames", {}).get(did, "Unknown Document"), "status": "deleted"})
-
+        try:
+            extras.append(json.loads(r[6]) if len(r) > 6 and r[6] else {})
+        except Exception:
+            extras.append({})
+    ids = sorted({c["document_id"] for e in extras for c in e.get("cited", [])})
+    alive = set()
+    if ids:
+        ph = ",".join("?" for _ in ids)
+        with _lock, _c() as c:
+            alive = {x[0] for x in c.execute(f"SELECT document_id FROM documents WHERE document_id IN ({ph})", ids)}
+    out = []
+    for r, e in zip(rows, extras):
+        # Sources = the documents the answer actually quotes (not every document that was searched).
+        by_doc: Dict[str, dict] = {}
+        for c in e.get("cited", []):
+            d = by_doc.setdefault(c["document_id"], {"document_id": c["document_id"], "filename": c["filename"],
+                                                    "status": "active" if c["document_id"] in alive else "deleted",
+                                                    "locations": []})
+            if c.get("location") and c["location"] not in d["locations"]:
+                d["locations"].append(c["location"])
         out.append({
-            "provider": extra_data.get("provider"),
-            "intent": extra_data.get("intent"),
-            "query_id": r[0],
-            "query": r[1],
-            "status": r[2],
-            "confidence": r[3],
-            "answer": r[4],
-            "timestamp": r[5],
-            "sources": sources_info,
-            "citations_count": extra_data.get("citations_count", 0)
+            "provider": e.get("provider"), "intent": e.get("intent"),
+            "query_id": r[0], "query": r[1], "status": r[2], "confidence": r[3], "answer": r[4], "timestamp": r[5],
+            "sources": list(by_doc.values()),
+            "searched_count": len(e.get("scoped_document_ids", [])),
+            "citations_count": e.get("citations_count", 0),
+            "parts": e.get("parts", []),
         })
     return out
 
@@ -231,7 +260,12 @@ def purge_history_for_document(uid: str, did: str) -> int:
     """Remove a user's saved answers that drew on a deleted document (the hash-chained audit log is kept)."""
     with _lock, _c() as c:
         rows = c.execute("SELECT id, extra FROM query_history WHERE user_id=?", (uid,)).fetchall()
-        ids = [rid for rid, extra in rows if extra and did in (json.loads(extra).get("scoped_document_ids") or [])]
+        def used(extra):
+            e = json.loads(extra)
+            if "cited" in e:   # v6.1+: only answers that quote the document
+                return did in {c["document_id"] for c in e["cited"]}
+            return did in (e.get("scoped_document_ids") or [])
+        ids = [rid for rid, extra in rows if extra and used(extra)]
         c.executemany("DELETE FROM query_history WHERE id=?", [(i,) for i in ids])
     return len(ids)
 
@@ -352,6 +386,7 @@ def delete_evidence_for_document(did: str):
     with _lock, _c() as c:
         c.execute("DELETE FROM evidence WHERE document_id=?", (did,))
         c.execute("DELETE FROM embeddings WHERE document_id=?", (did,))
+    _evidence_changed(did)
 
 
 def get_evidence(eid: str) -> Optional[EvidenceUnit]:

@@ -8,11 +8,12 @@ import logging, time
 from typing import Dict, List, Tuple
 from app import storage
 from app.indexing.retriever import ScopedRetriever
+from app.indexing.index_cache import scope_index
 from app.reasoning import intents as I
 from app.reasoning.base import DraftAnswer, DraftClaim, ReasoningProvider
 from app.reasoning.extractive import EvidenceSynthesisProvider
 from app.reasoning.text_utils import NUMBER, contains_fuzzy, stems, tokens
-from app.schemas import AnswerResult, AnswerStatus, Citation, ClaimVerdict, EvidenceUnit, QueryRequest
+from app.schemas import QuestionPart, AnswerResult, AnswerStatus, Citation, ClaimVerdict, EvidenceUnit, QueryRequest
 from app.verification.confidence import decide
 from app.verification.entailment import LexicalEntailmentScorer
 from app.verification.relevance import RELEVANCE_MIN, absent_terms, out_of_scope, relevance
@@ -67,18 +68,26 @@ class QueryPipeline:
 
         drafts: List[Tuple[str, DraftAnswer]] = []
         evidence: Dict[str, EvidenceUnit] = {}
-        scope_units = storage.load_evidence_for_docs(scope)
-        vocabulary = {t for u in scope_units for t in stems(u.text)}
+
         notes: List[str] = []
-        for sq in I.split_questions(req.query):
+        questions = I.split_questions(req.query)
+        skipped: Dict[str, str] = {}
+        for sq in questions:
             it = I.classify(sq)
+            # File-name and format hints are read per question: in "When is X? Which team has Y?" a word that
+            # matches one file name must not hide the other documents from the second question.
+            sq_scope = self._narrow_by_hints(it, docs, sq) if len(questions) > 1 else scope
+            sidx = scope_index(sq_scope)          # cached per document; rebuilt only when evidence changes
+            scope_units, vocabulary = sidx.units, sidx.vocab
             if it.kind in (I.QA, I.PAGE_LOCATION) and out_of_scope(sq, vocabulary):
-                notes.append(f"out_of_scope: {', '.join(absent_terms(sq, vocabulary))}")
+                missing = absent_terms(sq, vocabulary)
+                notes.append(f"out_of_scope: {', '.join(missing)}")
+                skipped[sq] = f"The selected documents do not mention {', '.join(missing) or 'this'}."
                 continue
             if it.kind in (I.SUPERLATIVE, I.REGION):
                 ev = scope_units
             else:
-                ev = [u for u, _ in self.retriever.search(sq, document_ids=scope, top_k=max(req.top_k, 15))]
+                ev = [u for u, _ in self.retriever.search(sq, document_ids=sq_scope, top_k=max(req.top_k, 15))]
                 if self.dense is not None:
                     try:
                         ev = self.dense.fuse(sq, ev, scope_units, top_k=max(req.top_k, 15))
@@ -87,6 +96,7 @@ class QueryPipeline:
                         notes.append(f"dense_retrieval_error: {type(e).__name__}")
                 ev = self._with_neighbours(ev, scope_units)
             if not ev:
+                skipped[sq] = "No passage in the selected documents matches this question."
                 continue
             evidence.update({u.evidence_id: u for u in ev})
             try:
@@ -110,7 +120,7 @@ class QueryPipeline:
         notes += [n for _, d in drafts for n in d.notes]
         if any(n.startswith(("llm_fallback", "provider_error")) for n in notes):
             result.provider_used = f"{self.local.name} (fallback from {self.provider.name})"
-        return self._verify_and_release(result, drafts, evidence, docs, t0, user_id, notes)
+        return self._verify_and_release(result, drafts, evidence, docs, t0, user_id, notes, questions, skipped)
 
     # ------------------------------------------------------------------ whole-document requests
     def _document(self, req, intent, scope, filenames, result, t0, user_id):
@@ -219,21 +229,36 @@ class QueryPipeline:
                             entailment_score=score, relevance_score=rel, origin=c.origin,
                             nli_entailment=p_ent, nli_contradiction=p_con, ai_generated_source=ai_only)
 
-    def _verify_and_release(self, result, drafts, ev_by_id, docs, t0, user_id, notes):
+    def _verify_and_release(self, result, drafts, ev_by_id, docs, t0, user_id, notes, questions=None, skipped=None):
         verdicts: List[ClaimVerdict] = []
         answer_parts: List[str] = []
-        for _, draft in drafts:
+        outcome: Dict[str, QuestionPart] = {}
+        for sq, draft in drafts:
             vs = [self._verify(c, ev_by_id) for c in draft.claims]
+            for v in vs:
+                v.question = sq
             verdicts.extend(vs)
             ok = [v for v in vs if v.entailment_label in ("entailed", "partially_entailed")]
-            if ok and len(ok) == len(vs):
-                answer_parts.append(draft.answer_text)
-            elif ok:
-                answer_parts.append(" ".join(v.claim_text for v in ok))
+            text = draft.answer_text if ok and len(ok) == len(vs) else " ".join(v.claim_text for v in ok)
+            if ok:
+                answer_parts.append(text)
+            outcome[sq] = QuestionPart(
+                question=sq, answered=bool(ok), answer=text if ok else "",
+                reason=None if ok else "Passages were found but none passed verification for this question.",
+                document_ids=sorted({ev_by_id[e].document_id for v in ok for e in v.cited_evidence_ids if e in ev_by_id}))
 
         gate = decide(verdicts, len(ev_by_id))
         result.status, result.overall_confidence = gate.status, gate.overall_confidence
         result.claim_verdicts, result.gate_explanation = verdicts, gate.explanation
+        # Several questions in one message: report each one, including those the documents do not answer.
+        if questions and len(questions) > 1:
+            result.parts = [outcome.get(q) or QuestionPart(question=q, reason=(skipped or {}).get(q, "Not answered."))
+                            for q in questions]
+            done = sum(p.answered for p in result.parts)
+            if 0 < done < len(result.parts):
+                answer_parts = [f"{p.answer}" if p.answered else f"Not answered — “{p.question}”: {p.reason}"
+                                for p in result.parts]
+                result.gate_explanation = f"Answered {done} of {len(result.parts)} questions. " + (gate.explanation or "")
 
         seen = set()
         for v in verdicts:
@@ -250,7 +275,7 @@ class QueryPipeline:
                     location=eu.location_str(), quoted_text=eu.text[:400], entailment_score=v.entailment_score,
                     modality=eu.modality.value, page_number=eu.page_number,
                     timestamp_start_ms=eu.timestamp_start_ms, timestamp_end_ms=eu.timestamp_end_ms,
-                    source_type=eu.source_type))
+                    source_type=eu.source_type, question=v.question))
 
         if result.status in (AnswerStatus.ANSWERED, AnswerStatus.ANSWERED_LOW_CONFIDENCE):
             result.answer_text = "\n\n".join(answer_parts)
@@ -270,11 +295,15 @@ class QueryPipeline:
                 "citations": [c.model_dump() for c in r.citations],
                 "notes": notes or [],
             }, r.workspace_id)
-            names = {did: (d.filename if (d := storage.get_document(did)) else "Document") for did in r.scoped_document_ids}
+            cited = {c.document_id: c.filename for c in r.citations}
             storage.save_query_history(uid, r.query_id, r.query, r.status.value, r.overall_confidence, r.answer_text,
                                        extra={"scoped_document_ids": r.scoped_document_ids,
-                                              "citations_count": len(r.citations), "filenames": names,
-                                              "provider": r.provider_used, "intent": r.intent})
+                                              "citations_count": len(r.citations), "filenames": cited,
+                                              "cited": [{"document_id": c.document_id, "filename": c.filename,
+                                                         "location": c.location, "evidence_id": c.evidence_id}
+                                                        for c in r.citations],
+                                              "provider": r.provider_used, "intent": r.intent,
+                                              "parts": [p.model_dump() for p in r.parts]})
         except Exception:
             logger.exception("Audit write failed")
         return r

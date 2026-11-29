@@ -1,6 +1,6 @@
 """FastAPI application: team workspaces, multimodal ingestion, grounded Q&A, evidence previews and a verifiable audit trail."""
 from __future__ import annotations
-import csv, io, json, logging, os, shutil, time
+import csv, io, json, logging, os, shutil, threading, time
 from starlette.concurrency import run_in_threadpool
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -18,7 +18,7 @@ from app.reasoning.pipeline import QueryPipeline
 from app.reasoning.providers import resolve_provider
 from app.schemas import AnswerResult, DocumentRecord, QueryRequest
 
-VERSION = "6.0.0"
+VERSION = "6.1.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s %(message)s")
 logger = logging.getLogger("aiml35")
 _pipeline: QueryPipeline | None = None
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:  # optional layer; the lexical engine is always available
         logger.info("semantic layer not loaded: %s", e)
     ingestion.recover_pending()
+    threading.Thread(target=_warm_index, name="index-warmup", daemon=True).start()
     logger.info("AIML-35 v%s ready (env=%s, provider=%s)", VERSION, ENV, _pipeline.provider.name)
     yield
 
@@ -47,6 +48,19 @@ _origins = [o.strip() for o in os.environ.get("MMQA_CORS_ORIGINS", "").split(","
 if _origins:
     app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_credentials=True,
                        allow_methods=["GET", "POST", "DELETE", "OPTIONS"], allow_headers=["*"])
+
+
+def _warm_index():
+    """Build the search index of every ready document after start-up, so the first question is not slow."""
+    from app.indexing.index_cache import doc_index
+    t, n = time.time(), 0
+    for d in storage.documents_with_status("ready"):
+        try:
+            doc_index(d.document_id)
+            n += 1
+        except Exception as e:
+            logger.warning("index warm-up skipped %s: %s", d.document_id, e)
+    logger.info("search index ready for %d documents in %.1f s", n, time.time() - t)
 
 
 @app.exception_handler(Exception)
@@ -402,7 +416,8 @@ async def export_history(format: str = "csv", u: str = Depends(uid)):
                 "provider", "audit_hash"])
     for r in rows:
         w.writerow([r["timestamp"], r["query_id"], r["query"], r["status"], r["confidence"], r["answer"],
-                    "; ".join(s["filename"] for s in r["sources"]), r["citations_count"], r.get("provider"),
+                    "; ".join(s["filename"] + (f' ({", ".join(s.get("locations", []))})' if s.get("locations") else "")
+                              for s in r["sources"]), r["citations_count"], r.get("provider"),
                     r["audit_hash"]])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=verification_records.csv"})

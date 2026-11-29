@@ -92,3 +92,19 @@ labelled set and is listed as future work.
   `test_end_to_end_acceptance` audio tests where faster-whisper models are available.
 - Gold matching is string-based, so a correct paraphrased answer can count as wrong. All errors are listed
   per question in `summary.md` for manual review.
+
+## Scale (v6.1)
+`python evaluation/scale_test.py --sizes 50 200 500 1000` generates policy documents of about 30 sections each and
+asks 60 questions whose answer sits in one specific document. Run on one CPU core of a laptop-class machine:
+
+| Documents | Evidence units | Ingest per doc | First question (cold index) | Query p50 | Query p95 | Correct |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 1,397 | 5 ms | 173 ms | 20 ms | 30 ms | 57 / 60 |
+| 200 | 5,674 | 6 ms | 396 ms | 65 ms | 92 ms | 58 / 60 |
+| 500 | 14,155 | 6 ms | 1017 ms | 152 ms | 200 ms | 59 / 60 |
+| 1000 | 28,246 | 8 ms | 1619 ms | 311 ms | 406 ms | 58 / 60 |
+
+The first question after a restart builds the index; the server now does this in the background at start-up.
+Latency still grows with the number of passages that share a question's words. Common words such as "policy"
+match almost every passage. For workspaces far beyond about 2,000 documents, the planned upgrade is a
+search engine with top-k pruning, such as OpenSearch or Postgres full-text search.

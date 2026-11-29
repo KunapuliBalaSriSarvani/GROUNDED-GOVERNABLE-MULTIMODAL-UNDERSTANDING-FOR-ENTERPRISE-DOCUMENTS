@@ -1,6 +1,6 @@
 # Evaluation results
 
-Local extractive engine, no LLM. Latency over 30 runs per question (2790 timed queries): p50 6.4 ms, p95 12.2 ms.
+Local extractive engine, no LLM. Latency over 30 runs per question (2790 timed queries): p50 3.2 ms, p95 7.4 ms.
 
 ## Main results
 
@@ -60,7 +60,7 @@ Expected calibration error (10 bins, released answers): **0.222**. Area under th
 | --- | --- | --- | --- | --- | --- |
 | Full system | 98.5 % | 93.2 % | 20 / 20 | 1 | 0.0004 |
 | A1 no relevance check | 97.1 % | 94.5 % | 20 / 20 | 2 | 0.0015 |
-| A2 no out-of-scope check | 98.6 % | 94.5 % | 17 / 20 | 4 | 0.0044 |
+| A2 no out-of-scope check | 98.5 % | 93.2 % | 17 / 20 | 4 | 0.0039 |
 | A3 no claim verification | 97.1 % | 94.5 % | 20 / 20 | 2 | 0.0289 |
 | A4 no business synonyms | 98.4 % | 87.7 % | 20 / 20 | 1 | 0.0005 |
 | B0 BM25 top-1, always answers | 74.0 % | 100.0 % | 0 / 20 | 39 | - |

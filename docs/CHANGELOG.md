@@ -1,5 +1,30 @@
 # Changelog
 
+## v6.1.0
+- **Word, Excel and PowerPoint support.**
+  - Word: paragraphs under their headings, tables, headers/footers, OCR of embedded pictures.
+  - Excel: every sheet as tables, located by sheet name and row range.
+  - PowerPoint: slide text, tables, speaker notes, OCR of pictures, located by slide number.
+  - Old .doc/.xls/.ppt files are refused with an instruction to use Save As.
+- **Faster search over large libraries.** A cached search index per document replaces rebuilding the whole index
+  for every question. Scores are identical to before (tested against rank_bm25 and scikit-learn). At 1,000
+  documents a question takes 0.31 s instead of about 3 s. The index is built in the background after a restart.
+- **Each answer shows where it came from.**
+  - Numbered markers link each sentence to its source.
+  - An "Answer source" line names the file and location, with "found in N of M searched documents".
+  - The Audit page and CSV export list only the documents the answer quotes; before, they listed every
+    searched document.
+- **Several questions in one message.**
+  - Each question gets its own answer and source.
+  - Questions the documents cannot answer are listed as "Not answered" with the reason; before, they were
+    dropped silently.
+  - An answer map shows which documents each answer comes from.
+- **Fixes.**
+  - A file-name word in one question ("remote work") no longer narrows the search for the other questions in
+    the same message.
+  - "Highest X" no longer falls back to an unrelated number when no table column matches X.
+- 128 tests.
+
 ## v6.0.0
 v6 builds on v5 and changes no working behaviour. The retriever, entailment scorer, text, PDF, audio and video
 processors, audit chain and APIs from v5 remain. All 69 earlier tests still pass; there are 116 tests in total.

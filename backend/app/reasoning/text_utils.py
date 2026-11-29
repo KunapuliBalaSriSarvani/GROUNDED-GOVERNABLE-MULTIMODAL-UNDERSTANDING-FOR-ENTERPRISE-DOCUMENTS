@@ -26,6 +26,7 @@ GENERIC = {
     "need", "needs", "get", "find", "explain", "describe", "know", "want", "used", "use", "using", "section",
     "part", "number", "total", "amount", "happen", "happens", "instruction", "instructions", "mean", "means",
     "meaning", "maximum", "minimum", "max", "min", "regarding", "related", "relevant", "specific", "exact",
+    "metric", "metrics", "figure", "figures", "kpi", "kpis",
 }
 
 NUMBER_WORDS = {
@@ -151,7 +152,7 @@ CONCEPT_GROUPS = [
     "course training module programme program",
     "score mark grade",
     "meeting call session",
-    "increase rise growth grew",
+    "increase rise growth grew grow",
     "decrease decline drop fell reduction",
     "duration length",
     "customer client",

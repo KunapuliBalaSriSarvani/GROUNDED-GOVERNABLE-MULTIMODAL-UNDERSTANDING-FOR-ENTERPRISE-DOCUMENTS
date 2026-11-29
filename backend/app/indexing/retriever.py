@@ -1,10 +1,7 @@
-"""Scoped retriever: builds per-query index from specified docs only with hybrid BM25 + TF-IDF and relevance gating."""
+"""Scoped retriever: hybrid BM25 + TF-IDF over the selected documents only, using cached per-document indexes."""
 from __future__ import annotations
 import re, math
 from typing import List, Tuple
-from rank_bm25 import BM25Okapi
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 from app.schemas import EvidenceUnit
 from app import storage
 
@@ -39,9 +36,9 @@ class ScopedRetriever:
         if not document_ids:
             return []
 
-        all_units = storage.load_evidence_for_docs(document_ids)
-        # Filter: skip image_whole placeholders and very short units
-        units = [u for u in all_units if u.source_type != "image_whole" and len(u.text.strip()) > 3]
+        from app.indexing.index_cache import scope_index
+        idx = scope_index(document_ids)
+        units = idx.search_units
         if not units:
             return []
 
@@ -59,76 +56,50 @@ class ScopedRetriever:
             if any(_s2(w) in {_s2(t) for t in q_content_tokens} for w in words):
                 q_stemmed += [_stem(w) for w in words if _stem(w) not in q_stemmed]
 
-        # Corpus with stemmed tokens to handle plural/singular mismatch (e.g. contact vs contacts)
-        corpus = [[_stem(w) for w in _tok(u.text)] for u in units]
+        # 1. BM25 and 2. TF-IDF (word + 2-gram) from the cached index: only units sharing a term are scored
+        bm25_scores = idx.bm25(q_stemmed)
+        sims = idx.tfidf(q_clean)
 
-        # 1. BM25 scoring on stemmed corpus
-        try:
-            bm25 = BM25Okapi(corpus)
-            bm25_scores = bm25.get_scores(q_stemmed)
-        except Exception:
-            bm25_scores = [0.0] * len(units)
-
-        # 2. TF-IDF scoring (word + 2-gram)
-        try:
-            vec = TfidfVectorizer(lowercase=True, stop_words="english", ngram_range=(1, 2), min_df=1)
-            mat = vec.fit_transform([u.text for u in units])
-            sims = cosine_similarity(vec.transform([q_clean]), mat)[0]
-        except Exception:
-            sims = [0.0] * len(units)
-
-        # 3. Exact phrase / key term matching bonus
-        phrase_bonuses = []
-        for i, u in enumerate(units):
-            u_lower = u.text.lower()
-            u_stemmed_set = set(corpus[i])
+        # 3. Exact phrase / key term bonus, for candidate units
+        query_numbers = re.findall(r"\b\d+[\.,]?\d*%?\b", q_clean)
+        candidates = set(bm25_scores) | set(sims)
+        phrase_bonuses: dict = {}
+        for i in candidates:
+            u_lower = units[i].text.lower()
+            u_stemmed_set = idx.rtf[i]
             bonus = 0.0
-
-            # Match exact phrase
             if len(q_clean) > 8 and q_clean in u_lower:
                 bonus += 0.35
-
-            # Match key query terms even with morphological difference
             for qw, qs in zip(q_content_tokens, q_stemmed):
                 if qw in u_lower or qs in u_stemmed_set:
                     bonus += 0.1
-
-            # Match 2+ content words together
             if len(q_content_tokens) >= 2:
                 for j in range(len(q_content_tokens) - 1):
-                    pair = f"{q_content_tokens[j]} {q_content_tokens[j+1]}"
-                    if pair in u_lower:
+                    if f"{q_content_tokens[j]} {q_content_tokens[j + 1]}" in u_lower:
                         bonus += 0.2
-
-            # Number matching bonus: if query asks for a number and chunk has numbers
-            query_numbers = re.findall(r"\b\d+[\.,]?\d*%?\b", q_clean)
             if query_numbers and any(qn in u_lower for qn in query_numbers):
                 bonus += 0.25
+            phrase_bonuses[i] = bonus
 
-            phrase_bonuses.append(bonus)
-
-        # 4. Reciprocal rank fusion with phrase boost
-        bm25_ranking = sorted(enumerate(bm25_scores), key=lambda x: x[1], reverse=True)
-        tfidf_ranking = sorted(enumerate(sims), key=lambda x: x[1], reverse=True)
-
-        fused_scores = [0.0] * len(units)
-        for rank, (idx, score) in enumerate([(k, s) for k, s in bm25_ranking if s > 0], 1):
-            fused_scores[idx] += 1.0 / (50 + rank)
-        for rank, (idx, score) in enumerate([(k, s) for k, s in tfidf_ranking if s > 0], 1):
-            fused_scores[idx] += 1.0 / (50 + rank)
-
-        # Add phrase bonus
-        for idx in range(len(units)):
-            if fused_scores[idx] > 0 or phrase_bonuses[idx] > 0:
-                fused_scores[idx] += phrase_bonuses[idx] * 0.05
+        # 4. Reciprocal rank fusion with phrase boost (ties keep storage order, as before)
+        fused: dict = {}
+        for scores in (bm25_scores, sims):
+            ranked = sorted(((k, v) for k, v in scores.items() if v > 0), key=lambda x: (-x[1], x[0]))
+            for rank, (k, _) in enumerate(ranked, 1):
+                fused[k] = fused.get(k, 0.0) + 1.0 / (50 + rank)
+        for k, bonus in phrase_bonuses.items():
+            if fused.get(k, 0) > 0 or bonus > 0:
+                fused[k] = fused.get(k, 0.0) + bonus * 0.05
+        fused_scores = fused
 
         # Deduplicate and sort
         scored_units = []
         seen_texts = set()
-        for idx, score in sorted(enumerate(fused_scores), key=lambda x: x[1], reverse=True):
+        # only the best-ranked candidates are needed (top_k plus room for duplicates and per-document interleaving)
+        for k, score in sorted(fused_scores.items(), key=lambda x: (-x[1], x[0]))[:max(300, top_k * 20)]:
             if score <= 0:
                 continue
-            u = units[idx]
+            u = units[k]
             norm_snippet = " ".join(u.text.split()[:25]).lower()
             if norm_snippet in seen_texts:
                 continue

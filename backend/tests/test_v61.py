@@ -1,0 +1,208 @@
+"""v6.1: Office documents, cached search index (same scores as the reference libraries), questions answered
+across several documents, per-question outcomes, and audit records that show the cited sources."""
+import math, random
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+from tests.conftest import fixture_path
+from app import storage
+from app.indexing import index_cache
+from app.main import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def office_files(tmp_path_factory):
+    import docx, openpyxl
+    from docx.shared import Inches
+    from pptx import Presentation
+    from pptx.util import Inches as PI
+    d = tmp_path_factory.mktemp("office")
+
+    w = docx.Document()
+    w.add_heading("Remote Work Policy", 0)
+    w.add_heading("Eligibility", 1)
+    w.add_paragraph("Employees become eligible for remote work after completing 90 days of service.")
+    w.add_heading("Equipment", 1)
+    w.add_paragraph("The company provides a laptop and reimburses internet costs up to 1,200 INR per month.")
+    t = w.add_table(rows=3, cols=3)
+    for r, row in enumerate([["Grade", "Remote days per week", "Approver"], ["G1-G3", "2", "Team Lead"],
+                             ["G4-G6", "3", "Department Head"]]):
+        for c, v in enumerate(row):
+            t.cell(r, c).text = v
+    w.add_heading("Dashboard snapshot", 1)
+    w.add_picture(str(fixture_path("02_Operations_Dashboard.png")), width=Inches(6))
+    w.sections[0].footer.paragraphs[0].text = "Document HR-RW-07 version 3"
+    w.save(d / "Remote_Work_Policy.docx")
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Budget 2026"
+    ws.append(["Department", "Budget (INR lakh)", "Spent (INR lakh)"])
+    for row in [("Marketing", 120, 95), ("Engineering", 340, 310), ("Finance", 60, 41), ("Legal", 45, 44)]:
+        ws.append(row)
+    ws2 = wb.create_sheet("Vendors")
+    ws2.append(["Vendor", "Contract end"])
+    ws2.append(["Northwind", "2027-03-31"])
+    wb.save(d / "Budget_2026.xlsx")
+
+    p = Presentation()
+    s1 = p.slides.add_slide(p.slide_layouts[1])
+    s1.shapes.title.text = "Quarterly business review"
+    s1.placeholders[1].text = "Revenue grew 18% quarter on quarter."
+    s2 = p.slides.add_slide(p.slide_layouts[5])
+    s2.shapes.title.text = "Regional performance"
+    tb = s2.shapes.add_table(3, 2, PI(1), PI(2), PI(6), PI(1.5)).table
+    for r, row in enumerate([["Region", "Orders"], ["North", "1,240"], ["South", "980"]]):
+        for c, v in enumerate(row):
+            tb.cell(r, c).text = v
+    s3 = p.slides.add_slide(p.slide_layouts[1])
+    s3.shapes.title.text = "Next steps"
+    s3.placeholders[1].text = "Open the Kochi warehouse in March."
+    s3.notes_slide.notes_text_frame.text = "The Kochi warehouse needs 14 new staff before opening."
+    p.save(d / "QBR_Q3.pptx")
+    return d
+
+
+def _user(c, name):
+    r = c.post("/api/auth/signup", json={"username": name, "password": "correct-horse-9"})
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def _up(c, h, path):
+    r = c.post("/api/upload", headers=h, files={"file": (Path(path).name, Path(path).read_bytes())}, data={"wait": "true"})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ready", r.json()
+    return r.json()["document_id"]
+
+
+def _ask(c, h, q, ids):
+    return c.post("/api/query", headers=h, json={"query": q, "document_ids": ids}).json()
+
+
+# ----------------------------------------------------------------------------- Office formats
+class TestOffice:
+    def test_word(self, client, office_files):
+        h = _user(client, "off_word")
+        did = _up(client, h, office_files / "Remote_Work_Policy.docx")
+        a = _ask(client, h, "When do employees become eligible for remote work?", [did])
+        assert a["status"] == "answered" and "90 days" in a["answer_text"]
+        assert "Eligibility" in a["citations"][0]["location"] and "paragraph" in a["citations"][0]["location"]
+        a = _ask(client, h, "How many remote days per week for G4-G6?", [did])
+        assert a["status"] == "answered" and "3" in a["answer_text"], a["answer_text"]
+        a = _ask(client, h, "Which department has the highest completion rate?", [did])   # OCR of the embedded picture
+        assert a["status"] == "answered" and "IT" in a["answer_text"], a["answer_text"]
+        a = _ask(client, h, "What is the document version?", [did])                      # footer
+        assert "version 3" in a["answer_text"]
+
+    def test_excel(self, client, office_files):
+        h = _user(client, "off_xlsx")
+        did = _up(client, h, office_files / "Budget_2026.xlsx")
+        a = _ask(client, h, "Which department has the highest budget?", [did])
+        assert a["status"] == "answered" and "Engineering" in a["answer_text"], a["answer_text"]
+        assert "sheet 'Budget 2026'" in a["citations"][0]["location"]
+        a = _ask(client, h, "When does the Northwind contract end?", [did])
+        assert "2027-03-31" in a["answer_text"]
+
+    def test_powerpoint(self, client, office_files):
+        h = _user(client, "off_pptx")
+        did = _up(client, h, office_files / "QBR_Q3.pptx")
+        a = _ask(client, h, "How much did revenue grow?", [did])
+        assert a["status"] == "answered" and "18%" in a["answer_text"] and "slide 1" in a["citations"][0]["location"]
+        a = _ask(client, h, "How many new staff does the Kochi warehouse need?", [did])   # speaker notes
+        assert "14" in a["answer_text"] and "slide 3" in a["citations"][0]["location"]
+        a = _ask(client, h, "Which region has the most orders?", [did])
+        assert "North" in a["answer_text"], a["answer_text"]
+
+    @pytest.mark.parametrize("name", ["old.doc", "old.xls", "old.ppt"])
+    def test_legacy_office_refused_with_advice(self, client, name):
+        h = _user(client, "off_legacy_" + name[-3:])
+        r = client.post("/api/upload", headers=h, files={"file": (name, b"\xd0\xcf\x11\xe0" + b"\0" * 100)})
+        assert r.status_code == 415 and "Save As" in r.json()["detail"]
+
+    def test_fake_docx_refused(self, client):
+        h = _user(client, "off_fake")
+        r = client.post("/api/upload", headers=h, files={"file": ("x.docx", b"plain text, not a zip")})
+        assert r.status_code == 415
+
+
+# ----------------------------------------------------------------------------- answers across documents
+class TestAcrossDocuments:
+    def test_two_documents_one_message(self, client, office_files):
+        h = _user(client, "x_docs")
+        a_id = _up(client, h, office_files / "Remote_Work_Policy.docx")
+        b_id = _up(client, h, office_files / "Budget_2026.xlsx")
+        a = _ask(client, h, "When do employees become eligible for remote work? Which department has the highest budget?",
+                 [a_id, b_id])
+        assert a["status"] == "answered"
+        assert {c["document_id"] for c in a["citations"]} == {a_id, b_id}
+        assert [p["answered"] for p in a["parts"]] == [True, True]
+        assert a["parts"][0]["document_ids"] == [a_id] and a["parts"][1]["document_ids"] == [b_id]
+
+    def test_unanswered_part_is_reported(self, client, office_files):
+        h = _user(client, "x_partial")
+        did = _up(client, h, office_files / "Remote_Work_Policy.docx")
+        a = _ask(client, h, "When do employees become eligible for remote work? What is the parking fee for visitors?", [did])
+        assert [p["answered"] for p in a["parts"]] == [True, False]
+        assert "Not answered" in a["answer_text"] and "parking" in a["answer_text"]
+        assert a["gate_explanation"].startswith("Answered 1 of 2")
+
+    def test_history_lists_cited_sources_only(self, client, office_files):
+        h = _user(client, "x_hist")
+        a_id = _up(client, h, office_files / "Remote_Work_Policy.docx")
+        _up(client, h, office_files / "QBR_Q3.pptx")
+        _ask(client, h, "When do employees become eligible for remote work?", None)
+        rec = client.get("/api/history", headers=h).json()[0]
+        assert [s["document_id"] for s in rec["sources"]] == [a_id]
+        assert rec["searched_count"] == 2 and rec["sources"][0]["locations"]
+
+
+# ----------------------------------------------------------------------------- cached index
+class TestIndexCache:
+    def test_scores_match_reference_libraries(self):
+        from rank_bm25 import BM25Okapi
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
+        from app.indexing.retriever import _stem, _tok
+        from app.schemas import DocumentRecord, EvidenceUnit, Modality
+        rnd = random.Random(3)
+        words = "policy approval travel claim days limit vendor invoice payment amount staff manager site record".split()
+        ids = []
+        for k in range(3):
+            d = DocumentRecord(filename=f"c{k}.txt", modality=Modality.TEXT, mime_type="text/plain", size_bytes=1,
+                               sha256=f"cache{k}", user_id="u_cache", status="ready")
+            storage.save_document(d)
+            storage.save_evidence([EvidenceUnit(document_id=d.document_id, modality=Modality.TEXT, source_type="t",
+                                                extraction_method="t",
+                                                text=" ".join(rnd.choice(words) for _ in range(rnd.randint(4, 20))))
+                                   for _ in range(40)])
+            ids.append(d.document_id)
+        idx = index_cache.scope_index(ids)
+        texts = [u.text for u in idx.search_units]
+        q = "approval limit for vendor invoice payment"
+        qs = [_stem(w) for w in _tok(q)]
+        ref = BM25Okapi([[_stem(w) for w in _tok(t)] for t in texts]).get_scores(qs)
+        got = idx.bm25(qs)
+        assert all(math.isclose(ref[i], got.get(i, 0.0), abs_tol=1e-9) for i in range(len(texts)))
+        vec = TfidfVectorizer(lowercase=True, stop_words="english", ngram_range=(1, 2), min_df=1)
+        X = vec.fit_transform(texts)
+        sims = cosine_similarity(vec.transform([q]), X)[0]
+        got_t = idx.tfidf(q)
+        assert all(math.isclose(sims[i], got_t.get(i, 0.0), abs_tol=1e-9) for i in range(len(texts)))
+
+    def test_cache_follows_uploads_and_deletes(self, client):
+        h = _user(client, "x_cache")
+        r = client.post("/api/upload", headers=h, files={"file": ("a.txt", b"The badge renewal period is 18 months.")},
+                        data={"wait": "true"})
+        did = r.json()["document_id"]
+        assert "18 months" in _ask(client, h, "What is the badge renewal period?", None)["answer_text"]
+        client.delete(f"/api/documents/{did}", headers=h)
+        client.post("/api/upload", headers=h, files={"file": ("b.txt", b"The badge renewal period is 24 months.")},
+                    data={"wait": "true"})
+        a = _ask(client, h, "What is the badge renewal period?", None)
+        assert "24 months" in a["answer_text"] and "18 months" not in a["answer_text"]

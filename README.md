@@ -1,6 +1,6 @@
 # Groundwork — answers your documents can prove
 
-**AIML-35 · Grounded, Governable Multimodal Understanding for Enterprise Documents** (KL University capstone, v6)
+**AIML-35 · Grounded, Governable Multimodal Understanding for Enterprise Documents** (KL University capstone, v6.1)
 
 Ask questions about your organisation's PDFs, scanned forms, dashboards, meeting recordings and training videos.
 Every answer:
@@ -12,7 +12,8 @@ Every answer:
 
 | | |
 | --- | --- |
-| Formats | PDF (digital and scanned), PNG/JPEG (OCR with table rebuilding), WAV/MP3/M4A (speech-to-text), MP4/MOV (frames + soundtrack), TXT/Markdown/CSV |
+| Formats | PDF (digital and scanned), Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PNG/JPEG (OCR with table rebuilding), WAV/MP3/M4A (speech-to-text), MP4/MOV (frames + soundtrack), TXT/Markdown/CSV |
+| Scale | 1,000 documents (28,000 passages): 0.31 s per question (p50), cached index per document |
 | Answers | Located citations with a source viewer · claim-level verification · relevance check · five-state confidence gate |
 | Teams | Private and team workspaces · owner/admin/editor/viewer roles · workspace activity log |
 | Governance | Hash-chained audit log with one-click verification · CSV/JSON verification records · permanent deletion |
@@ -47,7 +48,8 @@ pip install -r requirements.txt
 python scripts/fetch_models.py        # optional: semantic layer, about 125 MB
 uvicorn app.main:app --app-dir . --port 8000
 ```
-Open http://localhost:8000, create an account, upload files from `backend/tests/fixtures/` and ask.
+Open http://localhost:8000, create an account, upload files from `samples/`, `backend/tests/fixtures/` or
+`evaluation/benchmark/docs/` and ask.
 
 ## Deploy for free
 - **Permanent site:** Oracle Cloud Always Free ARM VM + Docker Compose + Cloudflare Tunnel →
@@ -80,7 +82,7 @@ All settings are environment variables, documented in [.env.example](.env.exampl
 ## Development
 ```bash
 pip install -r backend/requirements-dev.txt
-cd backend && pytest -q                  # 116 tests: ingestion, answering, roles, robustness, semantic layer
+cd backend && pytest -q                  # 128 tests: ingestion, Office formats, answering, roles, robustness, cache
 python ../evaluation/run_evaluation.py   # benchmarks, ablations, charts
 ```
 After upgrading an existing installation, rebuild the extracted evidence with

@@ -117,8 +117,15 @@ main{min-width:0}
 .meter{width:90px;height:6px;background:#e5e1d6;border-radius:3px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--green)}
 .ans.warn .meter i{background:#c58a17}.ans.bad .meter i{background:var(--red)}
-.ans-body{padding:14px 16px;font-size:15px;color:var(--ink);white-space:pre-wrap;line-height:1.6}
+.ans-body{padding:14px 16px;font-size:15px;color:var(--ink);line-height:1.6}
 .ans-why{padding:0 16px 12px;font-size:12px;color:var(--mut)}
+.ans-text{white-space:pre-wrap}
+.ref,.num{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--green);color:#fff;font-size:10.5px;font-weight:700;margin-left:4px;vertical-align:2px;cursor:pointer;text-decoration:none;font-family:var(--sans)}
+.num{margin:0 7px 0 0;cursor:default}
+.part{padding:6px 0 10px;border-bottom:1px dashed var(--line2)}.part:last-child{border-bottom:0}
+.part-q{font-size:12.5px;font-weight:700;color:var(--mut);margin-bottom:3px}
+.part-a.no{color:var(--red);font-size:14px}
+.prov{padding:0 16px 12px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .sources{border-top:1px solid var(--line2);padding:12px 16px;display:grid;gap:8px}
 .src{display:grid;grid-template-columns:1fr auto;gap:10px;border:1px solid var(--line2);border-radius:6px;padding:9px 12px;background:#fcfbf8}
 .src .q2{font-family:var(--serif);font-size:13.5px;color:var(--body);margin-top:3px;border-left:3px solid var(--greenln);padding-left:9px}
@@ -195,7 +202,7 @@ tr:last-child td{border-bottom:0}
       <h1>Answers your documents can prove.</h1>
       <p>Ask questions across PDFs, scans, dashboards, meeting recordings and training videos. Every answer quotes its source and shows the page, region or timestamp. When the documents do not say, the system says so instead of guessing.</p>
       <div class="proof">
-        <div><span class="n">1</span><span><b>Five formats, one search.</b> Text, PDF, images (OCR with table rebuilding), audio (speech-to-text) and video (frames and soundtrack).</span></div>
+        <div><span class="n">1</span><span><b>Every common format, one search.</b> PDF, Word, Excel, PowerPoint, text, images (OCR with table rebuilding), audio (speech-to-text) and video (frames and soundtrack).</span></div>
         <div><span class="n">2</span><span><b>Every sentence is checked.</b> Claims are verified against the quoted evidence and must answer the question asked.</span></div>
         <div><span class="n">3</span><span><b>Refuses instead of guessing.</b> Missing or conflicting evidence is reported with the reason.</span></div>
         <div><span class="n">4</span><span><b>Audit-ready.</b> Hash-chained log of every question, answer and source, exportable for reviewers.</span></div>
@@ -281,8 +288,8 @@ tr:last-child td{border-bottom:0}
         <div class="card" id="uploadCard">
           <div class="drop" id="drop" onclick="document.getElementById('fileIn').click()">
             <b>Drop files here or click to choose</b>
-            <div class="small muted" style="margin-top:4px">PDF · PNG/JPG · WAV/MP3/M4A · MP4/MOV · TXT/MD/CSV — processing continues in the background</div>
-            <input type="file" id="fileIn" multiple class="hidden">
+            <div class="small muted" style="margin-top:4px">PDF · Word · Excel · PowerPoint · PNG/JPG · WAV/MP3/M4A · MP4/MOV · TXT/MD/CSV — processing continues in the background</div>
+            <input type="file" id="fileIn" multiple class="hidden" accept=".pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.bmp,.wav,.mp3,.m4a,.flac,.ogg,.mp4,.mov,.mkv,.avi,.webm">
           </div>
           <div id="upList"></div>
         </div>
@@ -291,7 +298,7 @@ tr:last-child td{border-bottom:0}
             <span class="row">
               <input class="input" id="libSearch" placeholder="Filter by name" style="width:180px;padding:6px 10px" oninput="renderLibrary()">
               <select class="input" id="libMod" style="width:auto;padding:6px 10px" onchange="renderLibrary()">
-                <option value="">All formats</option><option>pdf</option><option>image</option><option>audio</option><option>video</option><option>text</option>
+                <option value="">All formats</option><option>pdf</option><option>word</option><option>spreadsheet</option><option>slides</option><option>image</option><option>audio</option><option>video</option><option>text</option>
               </select>
             </span>
           </h3>
@@ -686,26 +693,81 @@ function renderThread() {
     : answerHtml(t.r, i))).join('');
   const last = $('thread').lastElementChild; if (last) last.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 }
+function srcCard(c, n) {
+  return `<div class="src"><div><div class="file"><span class="num">${n}</span>${esc(c.filename)} <span class="tag mod">${esc(c.modality)}</span></div>
+    <div class="where">${esc(c.location)}</div><div class="q2">${esc(c.quoted_text.length > 320 ? c.quoted_text.slice(0, 320) + '…' : c.quoted_text)}</div></div>
+    <div><button class="btn sm" onclick='openSource(${JSON.stringify(c.evidence_id)}, ${JSON.stringify(c.quoted_text).replace(/'/g, "&#39;")})'>Show in source</button></div></div>`;
+}
+function refs(cs, num) {
+  return cs.map(c => `<a class="ref" title="${esc(c.filename + ' · ' + c.location)}" onclick='openSource(${JSON.stringify(c.evidence_id)}, ${JSON.stringify(c.quoted_text).replace(/'/g, "&#39;")})'>${num[c.evidence_id]}</a>`).join('');
+}
+/* Answer map: each question linked to the documents (and places) its verified answer comes from. */
+function answerMap(r) {
+  const cites = r.citations || [];
+  const qs = (r.parts && r.parts.length) ? r.parts : [{question: r.query, answered: cites.length > 0}];
+  const docs = [...new Map(cites.map(c => [c.document_id, c])).values()];
+  if (docs.length < 2 && qs.length < 2) return '';
+  const rowH = 54, h = Math.max(qs.length, docs.length) * rowH + 16, W = 760;
+  const qy = k => 8 + k * rowH + (h - 16 - qs.length * rowH) / 2, dy = k => 8 + k * rowH + (h - 16 - docs.length * rowH) / 2;
+  const cut = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
+  let lines = '', nodes = '';
+  qs.forEach((p, k) => {
+    const mine = cites.filter(c => (c.question || r.query) === p.question || qs.length === 1);
+    [...new Set(mine.map(c => c.document_id))].forEach(did => {
+      const j = docs.findIndex(d => d.document_id === did);
+      const locs = [...new Set(mine.filter(c => c.document_id === did).map(c => c.location.split(',')[0]))].join(', ');
+      const y1 = qy(k) + 21, y2 = dy(j) + 21;
+      lines += `<path d="M300 ${y1} C 380 ${y1}, 380 ${y2}, 460 ${y2}" fill="none" stroke="#2e6b58" stroke-width="1.6"/>
+                <text x="380" y="${(y1 + y2) / 2 - 4}" text-anchor="middle" font-size="10.5" fill="#5b574f">${esc(cut(locs, 26))}</text>`;
+    });
+    nodes += `<g><rect x="4" y="${qy(k)}" width="296" height="42" rx="6" fill="${p.answered ? '#e8f0ea' : '#f8e9e6'}" stroke="${p.answered ? '#b9d1c2' : '#e6c0b9'}"/>
+      <text x="14" y="${qy(k) + 18}" font-size="11.5" fill="#1b1a17">${esc(cut(p.question, 44))}</text>
+      <text x="14" y="${qy(k) + 33}" font-size="10.5" fill="${p.answered ? '#1d4d3f' : '#9b2c22'}">${p.answered ? 'answered' : 'not in the documents'}</text></g>`;
+  });
+  docs.forEach((d, j) => {
+    nodes += `<g style="cursor:pointer" onclick="openFile('${d.document_id}')"><rect x="460" y="${dy(j)}" width="296" height="42" rx="6" fill="#fff" stroke="#c9c4b6"/>
+      <text x="472" y="${dy(j) + 18}" font-size="11.5" font-weight="600" fill="#1b1a17">${esc(cut(d.filename, 40))}</text>
+      <text x="472" y="${dy(j) + 33}" font-size="10.5" fill="#77736a">${esc(d.modality)} · ${cites.filter(c => c.document_id === d.document_id).length} passage(s)</text></g>`;
+  });
+  return `<details class="claims" open><summary>Answer map · ${qs.length} question${qs.length > 1 ? 's' : ''} → ${docs.length} document${docs.length > 1 ? 's' : ''}</summary>
+    <svg viewBox="0 0 ${W} ${h}" width="100%" style="max-width:${W}px;margin-top:8px" role="img" aria-label="Which documents each answer comes from">${lines}${nodes}</svg></details>`;
+}
 function answerHtml(r, i) {
-  const [cls, label] = VERDICT[r.status] || ['bad', r.status];
+  let [cls, label] = VERDICT[r.status] || ['bad', r.status];
+  const parts = r.parts || [];
+  const done = parts.filter(p => p.answered).length;
+  if (parts.length > 1 && done > 0 && done < parts.length) { cls = 'warn'; label = `Partly answered — ${done} of ${parts.length} questions`; }
   const conf = r.overall_confidence || 0;
   const cites = r.citations || [];
+  const num = Object.fromEntries(cites.map((c, n) => [c.evidence_id, n + 1]));
   const claims = r.claim_verdicts || [];
   const aiOnly = claims.some(c => c.ai_generated_source);
+  const docsCited = [...new Set(cites.map(c => c.document_id))];
+  const searched = (r.scoped_document_ids || []).length;
+  const answered = cls !== 'bad';
+  const body = parts.length > 1
+    ? parts.map((p, k) => { const cs = cites.filter(c => c.question === p.question);
+        return `<div class="part"><div class="part-q">${k + 1}. ${esc(p.question)}</div>
+          <div class="part-a ${p.answered ? '' : 'no'}">${p.answered ? esc(p.answer) + refs(cs, num) : 'Not answered — ' + esc(p.reason || 'the documents do not contain this.')}</div></div>`; }).join('')
+    : `<div class="ans-text">${esc(r.answer_text)}${answered ? refs(cites, num) : ''}</div>`;
+  const prov = answered && cites.length ? `<div class="prov"><b>Answer source${docsCited.length > 1 ? 's' : ''}:</b> ${docsCited.map(did => {
+      const cs = cites.filter(c => c.document_id === did);
+      return `<span class="tag ok">${esc(cs[0].filename)}</span> <span class="muted">${esc([...new Set(cs.map(c => c.location))].slice(0, 3).join('; '))}</span>`; }).join(' &nbsp; ')}
+      <span class="muted"> · found in ${docsCited.length} of ${searched} searched document${searched === 1 ? '' : 's'}</span></div>` : '';
   return `<div class="ans ${cls}">
     <div class="ans-head"><span class="ans-status">${label}</span><span class="spacer"></span>
       <span class="hide-m">Support</span><span class="meter" title="Verified support ${pct(conf)}"><i style="width:${Math.round(conf * 100)}%"></i></span><b>${pct(conf)}</b></div>
-    <div class="ans-body">${esc(r.answer_text)}</div>
+    <div class="ans-body">${body}</div>
+    ${prov}
     ${r.gate_explanation && cls !== 'ok' ? `<div class="ans-why">Why: ${esc(r.gate_explanation)}</div>` : ''}
     ${aiOnly ? `<div class="ans-why"><span class="tag info">AI-described image</span> Part of this answer rests on a vision model's description, not on text read from the file, so it is never shown as verified.</div>` : ''}
-    ${cites.length ? `<div class="sources">${cites.map(c => `<div class="src"><div><div class="file">${esc(c.filename)} <span class="tag mod">${esc(c.modality)}</span></div>
-        <div class="where">${esc(c.location)}</div><div class="q2">${esc(c.quoted_text.length > 320 ? c.quoted_text.slice(0, 320) + '…' : c.quoted_text)}</div></div>
-        <div><button class="btn sm" onclick='openSource(${JSON.stringify(c.evidence_id)}, ${JSON.stringify(c.quoted_text).replace(/'/g, "&#39;")})'>Show in source</button></div></div>`).join('')}</div>` : ''}
+    ${answerMap(r)}
+    ${cites.length ? `<div class="sources">${cites.map((c, n) => srcCard(c, n + 1)).join('')}</div>` : ''}
     ${claims.length ? `<details class="claims"><summary>How this was checked · ${claims.length} claim${claims.length === 1 ? '' : 's'}</summary>${claims.map(c => {
         const [k, ic, txt] = CLAIM[c.entailment_label] || ['bad', '?', c.entailment_label];
         const extra = [c.relevance_score != null ? 'answers the question ' + pct(c.relevance_score) : '', c.nli_entailment != null ? 'NLI entailment ' + pct(c.nli_entailment) : '', c.origin ? c.origin : ''].filter(Boolean).join(' · ');
         return `<div class="claim"><span class="ic ${k}">${ic}</span><div>${esc(c.claim_text)}<div class="tiny muted">${txt}${extra ? ' · ' + esc(extra) : ''}</div></div><span class="mono muted">${pct(c.entailment_score)}</span></div>`; }).join('')}</details>` : ''}
-    <div class="ans-foot"><span>${r.retrieved_evidence_count} evidence units searched</span><span>·</span><span>${Math.round(r.latency_ms || 0)} ms</span><span>·</span><span>${esc(r.provider_used || '')}</span>
+    <div class="ans-foot"><span>${searched} document${searched === 1 ? '' : 's'} searched · ${r.retrieved_evidence_count} passages considered</span><span>·</span><span>${Math.round(r.latency_ms || 0)} ms</span>
       <span class="spacer"></span><button class="btn sm ghost" onclick="copyAnswer(${i})">Copy with sources</button><button class="btn sm ghost" onclick="showTrail('${r.query_id}')">Audit record</button></div>
   </div>`;
 }
@@ -742,11 +804,14 @@ async function loadOverview() {
 
 /* ================================================================ audit */
 function histRow(h) {
-  const [cls, label] = VERDICT[h.status] || ['bad', h.status];
-  const src = (h.sources || []).map(s => `<span class="tag ${s.status === 'deleted' ? 'bad' : ''}">${esc(s.filename)}${s.status === 'deleted' ? ' (deleted)' : ''}</span>`).join(' ');
+  let [cls, label] = VERDICT[h.status] || ['bad', h.status];
+  const parts = h.parts || [], done = parts.filter(p => p.answered).length;
+  if (parts.length > 1 && done > 0 && done < parts.length) { cls = 'warn'; label = `Partly answered (${done} of ${parts.length})`; }
+  const src = (h.sources || []).map(s => `<span class="tag ${s.status === 'deleted' ? 'bad' : 'ok'}">${esc(s.filename)}${s.status === 'deleted' ? ' (deleted)' : ''}</span><span class="tiny muted">${esc((s.locations || []).slice(0, 3).join('; '))}</span>`).join(' ');
   return `<div class="ev"><div class="row"><b style="color:var(--ink)">${esc(h.query)}</b><span class="spacer"></span><span class="tag ${cls}">${label.split(' — ')[0]}</span></div>
     <div class="small" style="margin:6px 0;white-space:pre-wrap">${esc((h.answer || '').slice(0, 600))}</div>
-    <div class="row tiny muted"><span>${when(h.timestamp)}</span><span>· support ${pct(h.confidence)}</span><span>· ${h.citations_count || 0} citation(s)</span>${src ? '<span>·</span>' + src : ''}<span class="spacer"></span><button class="btn sm ghost" onclick="showTrail('${h.query_id}')">Audit record</button></div></div>`;
+    <div class="row small" style="margin-bottom:4px">${src ? `<b class="tiny" style="color:var(--ink)">Answer source:</b> ${src}` : '<span class="tiny muted">No source quoted (not answered).</span>'}</div>
+    <div class="row tiny muted"><span>${when(h.timestamp)}</span><span>· support ${pct(h.confidence)}</span><span>· ${h.citations_count || 0} passage(s) quoted</span>${h.searched_count != null ? `<span>· searched ${h.searched_count} document(s)</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" onclick="showTrail('${h.query_id}')">Audit record</button></div></div>`;
 }
 async function loadHistory() {
   $('histList').innerHTML = '<div class="empty"><span class="spin"></span></div>';

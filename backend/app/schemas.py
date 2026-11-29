@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class Modality(str, Enum):
     TEXT="text"; PDF="pdf"; IMAGE="image"; AUDIO="audio"; VIDEO="video"
+    WORD="word"; SPREADSHEET="spreadsheet"; SLIDES="slides"
 
 class BoundingBox(BaseModel):
     x0:float; y0:float; x1:float; y1:float
@@ -31,7 +32,8 @@ class EvidenceUnit(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     def location_str(self) -> str:
         p = []
-        if self.page_number is not None: p.append(f"page {self.page_number}")
+        if self.page_number is not None:
+            p.append(f"{'slide' if self.modality == Modality.SLIDES else 'page'} {self.page_number}")
         if self.bbox and self.modality != Modality.VIDEO:      # a video frame box is the whole frame: time says more
             p.append(f"region [{self.bbox.x0:.0f},{self.bbox.y0:.0f},{self.bbox.x1:.0f},{self.bbox.y1:.0f}]")
         if self.timestamp_start_ms is not None:
@@ -62,6 +64,7 @@ class Citation(BaseModel):
     quoted_text:str; entailment_score:float; modality:str
     page_number: Optional[int] = None; timestamp_start_ms: Optional[int] = None
     timestamp_end_ms: Optional[int] = None; source_type: Optional[str] = None
+    question: Optional[str] = None
 
 class ClaimVerdict(BaseModel):
     claim_text:str; cited_evidence_ids: List[str]
@@ -71,12 +74,20 @@ class ClaimVerdict(BaseModel):
     origin: Optional[str] = None
     nli_entailment: Optional[float] = None; nli_contradiction: Optional[float] = None
     ai_generated_source: bool = False
+    question: Optional[str] = None
 
 class AnswerStatus(str, Enum):
     ANSWERED="answered"; ANSWERED_LOW_CONFIDENCE="answered_low_confidence"
     ABSTAINED_NO_EVIDENCE="abstained_no_evidence"
     ABSTAINED_LOW_CONFIDENCE="abstained_low_confidence"
     ABSTAINED_CONFLICTING="abstained_conflicting_evidence"
+
+class QuestionPart(BaseModel):
+    """One question of a multi-question message and what happened to it."""
+    question: str; answered: bool = False; answer: str = ""
+    reason: Optional[str] = None
+    document_ids: List[str] = Field(default_factory=list)
+
 
 class AnswerResult(BaseModel):
     query_id: str = Field(default_factory=lambda: f"q_{uuid4().hex[:12]}")
@@ -88,6 +99,7 @@ class AnswerResult(BaseModel):
     latency_ms: Optional[float]=None; provider_used: Optional[str]=None
     intent: Optional[str]=None; gate_explanation: Optional[str]=None
     workspace_id: Optional[str]=None
+    parts: List[QuestionPart] = Field(default_factory=list)
 
 class UserRecord(BaseModel):
     user_id: str = Field(default_factory=lambda: f"u_{uuid4().hex[:8]}")

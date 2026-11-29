@@ -21,6 +21,10 @@ from app.reasoning.text_utils import GENERIC_STEMS, NUMBER, STOPWORDS, content_t
 # Unit types that only describe a whole file; used when nothing finer exists for that document.
 OVERVIEW_TYPES = {"image_full_ocr", "image_visual_description", "video_visual_summary", "audio_full_transcript"}
 PLACEHOLDER_TYPES = {"image_whole", "video_keyframe"}
+PREPOSITIONS = {"among", "across", "between", "within", "per", "than", "into", "over", "under", "by", "from", "of",
+                "in", "on", "at", "for", "with", "during", "after", "before", "versus", "vs"}
+TABLE_TYPES = {"pdf_table", "table", "text_table", "image_table", "docx_table", "xlsx_table", "pptx_table",
+               "docx_picture_image_table", "pptx_picture_image_table"}
 FINE_IMAGE_TYPES = {"image_metric_pair", "image_ocr_block", "image_key_value"}
 
 MIN_COVERAGE = 0.5       # share of the question's key terms a passage must contain to be used
@@ -107,7 +111,7 @@ def passages(units: Sequence[EvidenceUnit]) -> List[Passage]:
                 whole = lines[0] + (": " + " ".join(lines[1:]) if len(lines) > 1 else "")
                 out.append(Passage(norm_space(whole), [u.evidence_id], u, "frame"))
             continue
-        if "|" in u.text and u.source_type in ("pdf_table", "table", "text_table", "image_table"):
+        if "|" in u.text and u.source_type in TABLE_TYPES:
             lines = [l for l in u.text.splitlines() if "|" in l and not re.fullmatch(r"[\s|:-]+", l)]
             header = " / ".join(c.strip() for c in lines[0].strip().strip("|").split("|")) if lines else ""
             for line in lines[1:]:          # the header row is context for every row, not an answer
@@ -299,7 +303,7 @@ def superlative(q: str, units: Sequence[EvidenceUnit], direction: str) -> Option
     order = [stems(w)[0] for w in qtok[sup_at + 1:] if stems(w)] + [stems(w)[0] for w in qtok[:sup_at] if stems(w)]
     phrase = []
     for w in qtok[sup_at + 1:]:
-        if w in STOPWORDS:
+        if w in STOPWORDS or w in PREPOSITIONS:   # the noun phrase ends at "of", "among", "across", ...
             break
         phrase.append(stems(w)[0])
     phrase = [x for x in phrase if x not in GENERIC_STEMS]
@@ -345,6 +349,9 @@ def superlative(q: str, units: Sequence[EvidenceUnit], direction: str) -> Option
             if v is not None:
                 pref = 1 if u.source_type == "image_metric_pair" else 0
                 cands.append((v, pref, label, target, line, u))
+    if head and head not in GENERIC_STEMS:
+        # "highest BUDGET": a number qualifies only if its own line names what was asked
+        cands = [c for c in cands if term_in(head, set(stems(c[4])))]
     if len(cands) >= 2:
         if not pct and any(c[1] for c in cands):
             cands = [c for c in cands if c[1]]

@@ -18,6 +18,9 @@ _MODALITY_WORDS = {
     Modality.PDF: r"\b(pdf)\b",
     Modality.IMAGE: r"\b(image|picture|photo|png|jpe?g|screenshot|dashboard|poster|scan)\b",
     Modality.TEXT: r"\b(txt|text file|notes|markdown)\b",
+    Modality.WORD: r"\b(word file|word document|docx)\b",
+    Modality.SPREADSHEET: r"\b(excel|xlsx|spreadsheet|workbook)\b",
+    Modality.SLIDES: r"\b(powerpoint|pptx|slide deck|presentation|deck)\b",
 }
 
 _DOC_TEXT = re.compile(

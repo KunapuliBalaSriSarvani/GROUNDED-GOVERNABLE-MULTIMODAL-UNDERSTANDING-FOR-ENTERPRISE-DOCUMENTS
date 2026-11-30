@@ -14,6 +14,103 @@ logger = logging.getLogger(__name__)
 _GAP = 35
 _LABEL_VALUE = re.compile(r"^[A-Za-z][A-Za-z &/()%.-]{2,40}\s+[-+]?[$₹€£]?\d[\d,.]*\s*%?$")
 
+
+def _split_at_gaps(words):
+    """Split one OCR line into segments where the gap between words exceeds about five character heights:
+    a name and its number in a list stay together, a title and a side panel next to it do not."""
+    if not words:
+        return []
+    hs = sorted(w[5] - w[3] for w in words)
+    gap = max(5 * hs[len(hs) // 2], 30)
+    segs, cur = [], [words[0]]
+    for w in words[1:]:
+        if w[2] - cur[-1][4] > gap:
+            segs.append(cur)
+            cur = []
+        cur.append(w)
+    segs.append(cur)
+    return segs
+
+
+MIN_LINE_CONF = 0.5     # lines OCR read with lower confidence stay in the full text but are never quoted alone
+_BULLETS = {"•", "·", "¢", "©", "@", "«", "»", "*", "-", "–", "e", "o", "°", "+", "‘+", "+‘", "®", "»»"}
+
+
+def _drop_bullet(seg):
+    """A list bullet is read by OCR as a stray symbol or a lone 'e' / 'o' before a capitalised word."""
+    if len(seg) > 1 and seg[0][0] in _BULLETS and seg[1][0][:1].isupper():
+        return seg[1:]
+    return seg
+
+
+def _join_wrapped(blines) -> str:
+    """Block text: a line that wraps (no closing punctuation, next line starts in lower case) continues the
+    same sentence, so it is joined with a space; other line breaks are kept."""
+    out = ""
+    for k, l in enumerate(blines):
+        t = l["text"]
+        if k == 0:
+            out = t
+        elif out[-1:] not in ".:;!?" and t[:1].islower():
+            out += " " + t
+        else:
+            out += "\n" + t
+    return out.strip()
+
+
+def _mostly_figures(t: str) -> bool:
+    chars = [c for c in t if not c.isspace()]
+    return bool(chars) and sum(c.isdigit() for c in chars) / len(chars) >= 0.5
+
+
+def _visual_rows(lines):
+    """Lists laid out in two columns (name | register number, item | price): a text line and a short value
+    with a figure, on the same row, in the next column to the right, read as one line."""
+    out = []
+    for l in lines:
+        if l["conf"] < MIN_LINE_CONF or any(c.isdigit() for c in l["text"]):
+            continue
+        h = l["y1"] - l["y0"]
+        yc = (l["y0"] + l["y1"]) / 2
+        best = None
+        for r in lines:
+            rh = r["y1"] - r["y0"]
+            gap = r["x0"] - l["x1"]
+            if (r is l or r["conf"] < MIN_LINE_CONF
+                    or not _mostly_figures(r["text"]) or len(r["text"].split()) > 3
+                    or not (0 < gap < 20 * max(h, 8)) or not (0.6 < rh / max(h, 1) < 1.6)
+                    or abs((r["y0"] + r["y1"]) / 2 - yc) > 0.4 * max(h, 8)):
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, r)
+        if best:
+            r = best[1]
+            out.append((f"{l['text']} {r['text']}", (l["x0"], min(l["y0"], r["y0"]), r["x1"], max(l["y1"], r["y1"]))))
+    return out
+
+
+def _column_blocks(lines):
+    """Group lines into blocks: a line joins the block whose last line it overlaps horizontally and sits just
+    below (within about one line height). Keeps side panels, columns and cards as separate blocks."""
+    blocks = []
+    for l in sorted(lines, key=lambda l: (l["y0"], l["x0"])):
+        h = max(l["y1"] - l["y0"], 8)
+        best = None
+        for b in blocks:
+            last = b[-1]
+            overlap = min(l["x1"], last["x1"]) - max(l["x0"], last["x0"])
+            narrow = min(l["x1"] - l["x0"], last["x1"] - last["x0"])
+            gap = l["y0"] - last["y1"]
+            if -h / 2 <= gap <= 1.3 * h and (overlap > 0.3 * narrow or abs(l["x0"] - last["x0"]) < 1.5 * h):
+                if best is None or gap < best[0]:
+                    best = (gap, b)
+        if best:
+            best[1].append(l)
+        else:
+            blocks.append([l])
+    return blocks
+
+
 class ImageProcessor(ModalityProcessor):
     name = "image"
 
@@ -57,50 +154,39 @@ class ImageProcessor(ModalityProcessor):
             ))
             return ProcessorResult(evidence_units=units, warnings=warns)
 
-        # Parse word-level detections into lines
+        # Parse word-level detections into lines. A Tesseract "line" can run across columns (a poster title next
+        # to a side panel); it is split wherever the gap between words is much wider than a word space.
         lines = []
         n = len(data.get("text", []))
         i = 0
         while i < n:
-            txt = data["text"][i].strip()
-            if not txt:
+            if not data["text"][i].strip():
                 i += 1
                 continue
-            ln = data["line_num"][i]
-            block_num = data["block_num"][i]
-            wds, confs, xs0, ys0, xs1, ys1 = [], [], [], [], [], []
+            ln, block_num = data["line_num"][i], data["block_num"][i]
+            words = []
             while i < n and data["line_num"][i] == ln and data["block_num"][i] == block_num:
                 w_txt = data["text"][i].strip()
                 if w_txt:
-                    wds.append(w_txt)
                     try:
                         c = float(data["conf"][i])
-                        if c >= 0:
-                            confs.append(c)
                     except (ValueError, TypeError):
-                        pass
+                        c = -1
                     x, y, bw, bh = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
-                    xs0.append(x)
-                    ys0.append(y)
-                    xs1.append(x + bw)
-                    ys1.append(y + bh)
+                    words.append((w_txt, c, x, y, x + bw, y + bh))
                 i += 1
-
-            if not wds:
-                continue
-            t = " ".join(wds).strip()
-            if not t:
-                continue
-            lines.append({
-                "text": t,
-                "block_num": block_num,
-                "line_num": ln,
-                "conf": (sum(confs) / len(confs) / 100.0) if confs else 0.5,
-                "x0": min(xs0),
-                "y0": min(ys0),
-                "x1": max(xs1),
-                "y1": max(ys1)
-            })
+            for seg in _split_at_gaps(words):
+                seg = _drop_bullet(seg)
+                if not seg:
+                    continue
+                confs = [wd[1] for wd in seg if wd[1] >= 0]
+                lines.append({
+                    "text": " ".join(wd[0] for wd in seg),
+                    "block_num": block_num, "line_num": ln,
+                    "conf": (sum(confs) / len(confs) / 100.0) if confs else 0.5,
+                    "x0": min(wd[2] for wd in seg), "y0": min(wd[3] for wd in seg),
+                    "x1": max(wd[4] for wd in seg), "y1": max(wd[5] for wd in seg),
+                })
 
         if not lines:
             warns.append(ProcessingWarning(code="ocr_empty", message="No text detected in image", severity="info"))
@@ -109,40 +195,25 @@ class ImageProcessor(ModalityProcessor):
         # 1. Single-line key-value lines ("Label: value", "Label - value"), tight line-level box
         for l in lines:
             lt = l["text"]
+            if l["conf"] < MIN_LINE_CONF:
+                continue
             if len(lt) >= 4 and (any(sep in lt for sep in (":", " - ", " – ")) or _LABEL_VALUE.match(lt)):
                 units.append(EvidenceUnit(
                     document_id=doc_id, modality=Modality.IMAGE, source_type="image_key_value", text=lt,
                     bbox=BoundingBox(x0=l["x0"], y0=l["y0"], x1=l["x1"], y1=l["y1"], unit="pixels"),
                     extraction_method="tesseract.key_value_line", extraction_confidence=round(l["conf"], 3)))
 
-        # 2. Structural blocks grouping by Tesseract block_num
-        blocks_dict: dict[int, list[dict]] = {}
-        for l in lines:
-            bn = l["block_num"]
-            if bn not in blocks_dict:
-                blocks_dict[bn] = []
-            blocks_dict[bn].append(l)
-
-        for bn, blines in blocks_dict.items():
-            bt = "\n".join(l["text"] for l in blines).strip()
-            if not bt or len(bt) < 2:
+        # 2. Text blocks: lines stacked in the same column (overlapping horizontally, close vertically)
+        for blines in _column_blocks(lines):
+            bt = _join_wrapped(blines)
+            if len(bt) < 2:
                 continue
-            avg_conf = sum(l["conf"] for l in blines) / len(blines)
             units.append(EvidenceUnit(
-                document_id=doc_id,
-                modality=Modality.IMAGE,
-                source_type="image_ocr_block",
-                text=bt,
-                bbox=BoundingBox(
-                    x0=min(l["x0"] for l in blines),
-                    y0=min(l["y0"] for l in blines),
-                    x1=max(l["x1"] for l in blines),
-                    y1=max(l["y1"] for l in blines),
-                    unit="pixels"
-                ),
-                extraction_method="tesseract.structural_block",
-                extraction_confidence=round(avg_conf, 3)
-            ))
+                document_id=doc_id, modality=Modality.IMAGE, source_type="image_ocr_block", text=bt,
+                bbox=BoundingBox(x0=min(l["x0"] for l in blines), y0=min(l["y0"] for l in blines),
+                                 x1=max(l["x1"] for l in blines), y1=max(l["y1"] for l in blines), unit="pixels"),
+                extraction_method="tesseract.column_block",
+                extraction_confidence=round(sum(l["conf"] for l in blines) / len(blines), 3)))
 
         # 3. Key-value / metric vertical proximity detection
         # Often a label is directly above a number within the same column
@@ -153,7 +224,8 @@ class ImageProcessor(ModalityProcessor):
                 dx = abs(l1["x0"] - l2["x0"])
                 if 0 <= dy <= 45 and dx < 80:
                     combined = f"{t1}: {l2['text']}"
-                    if any(c.isdigit() for c in l2["text"]) and not any(c.isdigit() for c in t1):
+                    if any(c.isdigit() for c in l2["text"]) and not any(c.isdigit() for c in t1) \
+                            and min(l1["conf"], l2["conf"]) >= MIN_LINE_CONF:
                         units.append(EvidenceUnit(
                             document_id=doc_id,
                             modality=Modality.IMAGE,
@@ -169,6 +241,13 @@ class ImageProcessor(ModalityProcessor):
                             extraction_method="tesseract.metric_association",
                             extraction_confidence=round((l1["conf"] + l2["conf"]) / 2, 3)
                         ))
+
+        # 3a. Visual rows: words on the same row in adjacent columns ("Tanneru Sutej" | "2300031934") belong together
+        for txt, box in _visual_rows(lines):
+            units.append(EvidenceUnit(
+                document_id=doc_id, modality=Modality.IMAGE, source_type="image_row", text=txt,
+                bbox=BoundingBox(x0=box[0], y0=box[1], x1=box[2], y1=box[3], unit="pixels"),
+                extraction_method="tesseract.visual_row", extraction_confidence=0.75))
 
         # 3b. Table reconstruction: words regrouped into visual rows and cells, so column-wise OCR blocks
         #     ("Operations", "120", "108", "90.0%") become "Operations | 120 | 108 | 90.0%".
@@ -282,6 +361,10 @@ class ImageProcessor(ModalityProcessor):
                                      max(w[0] + w[2] for w in ws), max(w[1] + w[3] for w in ws))))
                 i = j
                 continue
+            unread = sum(1 for r in body for c in r[1] if c == "(unreadable)")
+            if unread > 0.25 * sum(len(r[1]) for r in body):
+                i = j                       # too many cells unread: not a table worth quoting
+                continue
             if len(body) >= 2 and len(hdr) >= 3:
                 txt = "\n".join(["| " + " | ".join(c[0] for c in hdr) + " |"] +
                                  ["| " + " | ".join(r[1]) + " |" for r in body])
@@ -331,15 +414,18 @@ class ImageProcessor(ModalityProcessor):
 
     @staticmethod
     def _ocr(img: Image.Image):
-        """OCR on a cleaned copy: RGB/grayscale, autocontrast, small images upscaled 2x. Boxes are mapped back."""
+        """OCR on a cleaned copy (grayscale, autocontrast). Images whose text is small (median word height under
+        14 px, e.g. posters and dense slides) are read again at 2x; boxes are mapped back to original pixels."""
         from PIL import ImageOps
         g = img.convert("RGB") if img.mode not in ("RGB", "L") else img
         g = ImageOps.autocontrast(g.convert("L"))
-        scale = 2.0 if max(g.size) < 1200 else 1.0
-        if scale != 1.0:
-            g = g.resize((int(g.width * scale), int(g.height * scale)), Image.LANCZOS)
         d = pytesseract.image_to_data(g, output_type=pytesseract.Output.DICT, config="--psm 3")
-        if scale != 1.0:
+        hs = sorted(d["height"][i] for i in range(len(d["text"])) if d["text"][i].strip())
+        scale = 1.0
+        if hs and hs[len(hs) // 2] < 14 and max(g.size) < 4000:
+            scale = 2.0
+            g = g.resize((int(g.width * scale), int(g.height * scale)), Image.LANCZOS)
+            d = pytesseract.image_to_data(g, output_type=pytesseract.Output.DICT, config="--psm 3")
             for k in ("left", "top", "width", "height"):
                 d[k] = [int(v / scale) for v in d[k]]
         return d, scale, g

@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from app.schemas import EvidenceUnit, Modality
 from app.reasoning.base import DraftAnswer, DraftClaim, ReasoningProvider
 from app.reasoning import intents as I
-from app.reasoning.text_utils import GENERIC_STEMS, NUMBER, STOPWORDS, content_terms, focus_term, has_number, norm_space, matched_share, novel_terms, sentences, stems, term_in, tokens
+from app.reasoning.text_utils import GENERIC_STEMS, NUMBER, STOPWORDS, content_terms, focus_term, has_number, norm_space, matched_share, novel_terms, sentences, stem, stems, term_in, tokens
 
 # Unit types that only describe a whole file; used when nothing finer exists for that document.
 OVERVIEW_TYPES = {"image_full_ocr", "image_visual_description", "video_visual_summary", "audio_full_transcript"}
@@ -495,6 +495,10 @@ class EvidenceSynthesisProvider(ReasoningProvider):
         q_nums = {t for t in terms if t[0].isdigit()}
         best_stems = set(stems(best.scored))
         missing = [t for t in terms if t not in best_stems]
+        # a missing term that only modifies a covered one ("project" in "project guide") names no separate
+        # thing to look for, so it does not justify appending a second passage
+        q_words = [stem(w) for w in re.findall(r"[a-z0-9]+", q.lower())]
+        modifiers = {a for a, b in zip(q_words, q_words[1:]) if b in best_stems and b in terms}
         for s_, c, p in ranked[1:6]:
             if len(chosen) >= 2:
                 break
@@ -505,7 +509,7 @@ class EvidenceSynthesisProvider(ReasoningProvider):
                 continue
             if any(ph not in p.text.lower() for ph in phrases):
                 continue
-            if missing and any(t in ps_ for t in missing) and c >= MIN_COVERAGE * 0.6:
+            if any(t in ps_ and t not in modifiers for t in missing) and c >= MIN_COVERAGE * 0.6:
                 chosen.append(p)
         claims = []
         parts = []

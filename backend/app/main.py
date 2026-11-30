@@ -480,6 +480,7 @@ if os.path.isfile(os.path.join(_FE, "index.html")):
 
     @app.get("/")
     async def root():
-        return FileResponse(os.path.join(_FE, "index.html"))
+        # no-cache: after an upgrade the browser must load the new page, not a stored old copy
+        return FileResponse(os.path.join(_FE, "index.html"), headers={"Cache-Control": "no-cache, must-revalidate"})
 
     app.mount("/static", StaticFiles(directory=_FE), name="static")

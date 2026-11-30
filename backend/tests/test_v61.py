@@ -219,3 +219,29 @@ def test_processor_message_reaches_the_user(monkeypatch):
     monkeypatch.setitem(P._PROC, P.Modality.AUDIO, NoSpeech())
     doc = P.ingest_file("tone.wav", fixture_path("03_Operations_Meeting.wav").read_bytes(), "u_tone_msg")
     assert doc.status == "failed" and "no recognizable speech" in doc.processing_error.lower()
+
+
+@pytest.mark.parametrize("text,n", [("Academic Year 2026-27 Guide: Dr. D. Srinivasa Rao", 1),
+                                    ("Approved by Prof. K. Amarendra. Training is required every 12 months.", 2),
+                                    ("Pay e.g. invoices within 45 days. Late fees apply.", 2)])
+def test_titles_and_initials_do_not_end_sentences(text, n):
+    from app.reasoning.text_utils import sentences
+    assert len(sentences(text)) == n
+
+
+def test_guide_name_is_answered_in_full():
+    from app.reasoning.pipeline import QueryPipeline
+    from app.reasoning.providers import EvidenceSynthesisProvider
+    from app.schemas import DocumentRecord, EvidenceUnit, Modality, QueryRequest
+    d = DocumentRecord(filename="poster.png", modality=Modality.IMAGE, mime_type="image/png", size_bytes=1,
+                       sha256="poster_guide", user_id="u_guide", status="ready")
+    storage.save_document(d)
+    storage.save_evidence([EvidenceUnit(document_id=d.document_id, modality=Modality.IMAGE, source_type="image_ocr_line",
+                                        text="B.Tech Capstone Project | Academic Year 2026-27 Guide: Dr. D. Srinivasa Rao",
+                                        extraction_method="test")])
+    r = QueryPipeline(EvidenceSynthesisProvider()).answer(QueryRequest(query="Who is listed as the project guide?"), "u_guide")
+    assert "Srinivasa Rao" in r.answer_text, r.answer_text
+
+
+def test_page_is_never_served_from_an_old_cache(client):
+    assert "no-cache" in client.get("/").headers.get("cache-control", "")

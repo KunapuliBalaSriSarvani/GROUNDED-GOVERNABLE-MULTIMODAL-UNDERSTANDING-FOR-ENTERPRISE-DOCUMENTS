@@ -88,6 +88,22 @@ def has_number(text: str) -> bool:
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
 
 
+# A full stop after a title, a common abbreviation or a single initial does not end a sentence:
+# "Approved by Dr. A. Kumar" is one sentence.
+_ABBREV = re.compile(r"(?:\b(?:dr|mr|mrs|ms|prof|sr|jr|st|no|nos|vs|etc|inc|ltd|co|corp|dept|fig|ref|approx|"
+                     r"e\.g|i\.e|smt|shri|sri|er|rev|govt|pvt|mt|ave|est)|(?<![a-z])[a-z])\.$", re.I)
+
+
+def _merge_abbrev(parts: List[str]) -> List[str]:
+    out: List[str] = []
+    for p in parts:
+        if out and _ABBREV.search(out[-1]):
+            out[-1] = f"{out[-1]} {p}"
+        else:
+            out.append(p)
+    return out
+
+
 def sentences(text: str) -> List[str]:
     """Split text into sentences and short lines; drops fragments under three words."""
     out: List[str] = []
@@ -95,7 +111,7 @@ def sentences(text: str) -> List[str]:
         block = block.strip()
         if not block:
             continue
-        for s in _SENT_SPLIT.split(block):
+        for s in _merge_abbrev(_SENT_SPLIT.split(block)):
             s = s.strip(" \t-•")
             if len(s.split()) >= 2 or NUMBER.search(s):
                 out.append(s)

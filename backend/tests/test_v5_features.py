@@ -31,7 +31,7 @@ def _audio(did, segs):
 
 class TestNoHardCodedAnswers:
     def test_source_has_no_fixture_specific_strings(self):
-        src = "".join(p.read_text() for p in PROVIDERS.glob("*.py"))
+        src = "".join(p.read_text(encoding="utf-8") for p in PROVIDERS.glob("*.py"))
         for s in ["Sarvani", "Koneru", "4820", "Samplolid", "OCS Safety", "89.6", "260"]:
             assert s not in src, f"document-specific string {s!r} found in reasoning code"
 
@@ -88,7 +88,7 @@ class TestGroundedAnswering:
     def test_held_out_document_negatives(self):
         doc = ingest_file("booking.txt", fixture_path("H1_Lab_Equipment_Booking_Policy.txt").read_bytes(), "heldout")
         pipe = QueryPipeline(EvidenceSynthesisProvider())
-        qs = json.loads(fixture_path("heldout_questions.json").read_text())
+        qs = json.loads(fixture_path("heldout_questions.json").read_text(encoding="utf-8"))
         for q in qs:
             r = pipe.answer(QueryRequest(query=q["q"], document_ids=[doc.document_id]), "heldout")
             if q["kind"] == "neg":

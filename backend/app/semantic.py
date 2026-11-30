@@ -81,7 +81,7 @@ class NLI:
     def __init__(self, folder: Path):
         import json
         self.enc = OnnxEncoder(folder, max_len=320)
-        labels = json.loads((folder / "config.json").read_text())["id2label"]
+        labels = json.loads((folder / "config.json").read_text(encoding="utf-8"))["id2label"]
         self.idx = {v.lower(): int(k) for k, v in labels.items()}
 
     def score(self, premise: str, hypothesis: str) -> Dict[str, float]:

@@ -41,16 +41,27 @@ class AudioProcessor(ModalityProcessor):
         # 3. Transcribe with Whisper
         model = _get_model()
         try:
-            # First try with standard VAD
-            segs, info = model.transcribe(fp, word_timestamps=False, vad_filter=True)
-            seg_list = list(segs)
-            # If VAD filtered everything, retry without VAD in case speech was low volume
+            # First try with voice-activity detection (Silero VAD, runs on onnxruntime)
+            try:
+                segs, info = model.transcribe(fp, word_timestamps=False, vad_filter=True)
+                seg_list = list(segs)
+            except Exception as vad_err:
+                # VAD needs onnxruntime, which can fail to load on some Windows set-ups; transcribe without it
+                logger.warning("Voice-activity detection unavailable (%s); transcribing without it", vad_err)
+                warns.append(ProcessingWarning(code="vad_unavailable", severity="info",
+                                               message="Voice-activity detection unavailable; transcribed the whole file"))
+                seg_list, info = [], None
+            # If VAD filtered everything (or failed), transcribe without VAD in case speech was low volume
             if not seg_list:
                 segs, info = model.transcribe(fp, word_timestamps=False, vad_filter=False)
                 seg_list = list(segs)
         except Exception as e:
             logger.exception("Whisper transcription failed on %s", fp)
-            raise RuntimeError(f"Audio transcription decoding failed: {e}") from e
+            raise RuntimeError(f"Audio transcription decoding failed: {type(e).__name__}: {e}") from e
+        # Whisper's own no-speech test: a segment it rates as probably silence/noise and decodes with low
+        # confidence is not speech (it would otherwise invent words for tones and background noise).
+        seg_list = [sg for sg in seg_list
+                    if not (getattr(sg, "no_speech_prob", 0) > 0.6 and getattr(sg, "avg_logprob", 0) < -1.0)]
 
         if info and getattr(info, "language_probability", 1.0) < 0.4:
             warns.append(ProcessingWarning(

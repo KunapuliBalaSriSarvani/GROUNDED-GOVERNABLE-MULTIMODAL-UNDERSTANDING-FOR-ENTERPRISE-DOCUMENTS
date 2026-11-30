@@ -245,3 +245,31 @@ def test_guide_name_is_answered_in_full():
 
 def test_page_is_never_served_from_an_old_cache(client):
     assert "no-cache" in client.get("/").headers.get("cache-control", "")
+
+
+def test_transcription_survives_vad_failure_and_drops_no_speech(monkeypatch):
+    """If voice-activity detection cannot run (onnxruntime on some Windows set-ups), the file is transcribed
+    without it; segments Whisper rates as no-speech are dropped, so tones are still rejected honestly."""
+    from types import SimpleNamespace as S
+    from app.ingestion import audio_processor as A
+
+    class FakeWhisper:
+        def __init__(self, segs):
+            self.segs = segs
+
+        def transcribe(self, fp, word_timestamps=False, vad_filter=True):
+            if vad_filter:
+                raise OSError("DLL load failed while importing onnxruntime_pybind11_state")
+            return iter(self.segs), S(language="en", language_probability=0.99)
+
+    speech = [S(text="Refresher training is required every 12 months.", start=0.0, end=3.0, avg_logprob=-0.2,
+                no_speech_prob=0.01)]
+    monkeypatch.setattr(A, "_model", FakeWhisper(speech))
+    r = A.AudioProcessor().process(str(fixture_path("03_Operations_Meeting.wav")), "d_vad")
+    assert any("12 months" in u.text for u in r.evidence_units)
+    assert any(w.code == "vad_unavailable" for w in r.warnings)
+
+    noise = [S(text="Thank you.", start=0.0, end=2.0, avg_logprob=-1.4, no_speech_prob=0.9)]
+    monkeypatch.setattr(A, "_model", FakeWhisper(noise))
+    with pytest.raises(RuntimeError, match="no recognizable speech"):
+        A.AudioProcessor().process(str(fixture_path("03_Operations_Meeting.wav")), "d_tone")

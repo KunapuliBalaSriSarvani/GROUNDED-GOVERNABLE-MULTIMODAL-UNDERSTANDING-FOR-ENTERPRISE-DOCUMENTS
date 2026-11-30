@@ -52,7 +52,7 @@ def _jwt_secret() -> str:
     f = BASE_DIR / ".jwt_secret"
     if not f.exists():
         f.write_text(secrets.token_hex(32))
-    return f.read_text().strip()
+    return f.read_text(encoding="utf-8").strip()
 
 
 JWT_SECRET = _jwt_secret()

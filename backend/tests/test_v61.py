@@ -257,7 +257,9 @@ def test_transcription_survives_vad_failure_and_drops_no_speech(monkeypatch):
         def __init__(self, segs):
             self.segs = segs
 
-        def transcribe(self, fp, word_timestamps=False, vad_filter=True):
+        def transcribe(self, audio, word_timestamps=False, vad_filter=True):
+            import numpy as np
+            assert isinstance(audio, np.ndarray) and audio.dtype == np.float32   # decoded by us, not by PyAV
             if vad_filter:
                 raise OSError("DLL load failed while importing onnxruntime_pybind11_state")
             return iter(self.segs), S(language="en", language_probability=0.99)
@@ -273,3 +275,20 @@ def test_transcription_survives_vad_failure_and_drops_no_speech(monkeypatch):
     monkeypatch.setattr(A, "_model", FakeWhisper(noise))
     with pytest.raises(RuntimeError, match="no recognizable speech"):
         A.AudioProcessor().process(str(fixture_path("03_Operations_Meeting.wav")), "d_tone")
+
+
+@pytest.mark.parametrize("use_ffmpeg", [True, False])
+def test_audio_decoding_without_pyav(monkeypatch, use_ffmpeg):
+    """faster-whisper's PyAV decoder breaks with PyAV 16+; audio is decoded by FFmpeg, or by the wave module."""
+    import shutil, wave
+    from app.ingestion import audio_processor as A
+    if use_ffmpeg and not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    if not use_ffmpeg:
+        monkeypatch.setattr(A.shutil, "which", lambda name: None)
+    fp = str(fixture_path("03_Operations_Meeting.wav"))
+    with wave.open(fp) as w:
+        expected = int(w.getnframes() / w.getframerate() * A.SAMPLE_RATE)
+    a = A.decode_audio(fp)
+    assert a.dtype.name == "float32" and abs(len(a) - expected) <= A.SAMPLE_RATE // 100
+    assert -1.0 <= float(a.min()) and float(a.max()) <= 1.0

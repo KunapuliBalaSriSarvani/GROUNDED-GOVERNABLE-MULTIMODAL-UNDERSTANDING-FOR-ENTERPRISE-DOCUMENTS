@@ -1,6 +1,7 @@
 """Audio processor: WAV decoding, format/channel detection, faster-whisper transcription with timestamps."""
 from __future__ import annotations
-import math, logging, os, wave, subprocess
+import math, logging, os, shutil, wave, subprocess
+import numpy as np
 from app.schemas import EvidenceUnit, Modality, ProcessingWarning
 from app.ingestion.base import ModalityProcessor, ProcessorResult, ProcessorUnavailableError
 from app.config import WHISPER_MODEL
@@ -22,6 +23,36 @@ def _get_model():
             ) from e
     return _model
 
+SAMPLE_RATE = 16000
+
+
+def decode_audio(fp: str) -> np.ndarray:
+    """Audio as 16 kHz mono float32, decoded by FFmpeg (or Python's wave module for plain WAV).
+
+    faster-whisper's own decoder calls PyAV with an argument that PyAV 16+ no longer accepts, which made every
+    transcription fail; decoding here avoids PyAV entirely.
+    """
+    exe = shutil.which("ffmpeg")
+    if exe:
+        r = subprocess.run([exe, "-nostdin", "-v", "error", "-i", fp, "-f", "s16le", "-ac", "1",
+                            "-ar", str(SAMPLE_RATE), "-"], capture_output=True, timeout=1800)
+        if r.returncode == 0 and r.stdout:
+            return np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        logger.warning("ffmpeg could not decode %s: %s", fp, r.stderr.decode(errors="ignore")[:300])
+    with wave.open(fp, "rb") as w:                      # PCM WAV without FFmpeg
+        width, ch, rate = w.getsampwidth(), w.getnchannels(), w.getframerate()
+        raw = w.readframes(w.getnframes())
+    if width != 2:
+        raise RuntimeError("This audio format needs FFmpeg to be installed (only 16-bit WAV can be read without it).")
+    x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        x = x.reshape(-1, ch).mean(axis=1)
+    if rate != SAMPLE_RATE and len(x):
+        n = int(len(x) * SAMPLE_RATE / rate)
+        x = np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
+    return x
+
+
 class AudioProcessor(ModalityProcessor):
     name = "audio"
 
@@ -41,9 +72,15 @@ class AudioProcessor(ModalityProcessor):
         # 3. Transcribe with Whisper
         model = _get_model()
         try:
+            audio = decode_audio(fp)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            raise RuntimeError(f"The audio could not be decoded ({type(e).__name__}). It may be corrupt.") from e
+        try:
             # First try with voice-activity detection (Silero VAD, runs on onnxruntime)
             try:
-                segs, info = model.transcribe(fp, word_timestamps=False, vad_filter=True)
+                segs, info = model.transcribe(audio, word_timestamps=False, vad_filter=True)
                 seg_list = list(segs)
             except Exception as vad_err:
                 # VAD needs onnxruntime, which can fail to load on some Windows set-ups; transcribe without it
@@ -53,7 +90,7 @@ class AudioProcessor(ModalityProcessor):
                 seg_list, info = [], None
             # If VAD filtered everything (or failed), transcribe without VAD in case speech was low volume
             if not seg_list:
-                segs, info = model.transcribe(fp, word_timestamps=False, vad_filter=False)
+                segs, info = model.transcribe(audio, word_timestamps=False, vad_filter=False)
                 seg_list = list(segs)
         except Exception as e:
             logger.exception("Whisper transcription failed on %s", fp)
